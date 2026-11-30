@@ -21,7 +21,11 @@ import Footer from './Components/Footer';
 import MonthTimer from './Components/MonthTimer';
 import ScrollToTop from './Components/ScrollToTop';
 import MembersData from './Pages/MembersData';
+import { AdminDashboardPage } from './admin-dashboard';
 // import TestingPage from './Pages/TestingPage';
+
+// Routes that render their own layout, so the shared Navbar/Footer are hidden.
+export const CHROMELESS_ROUTES = ['/admin/home/test'];
 
 function App() {
   return (
@@ -29,7 +33,7 @@ function App() {
       <div>
         <Router>
           {/* <ConditionalNavbar /> */}
-          <Navbar />
+          <WithChrome><Navbar /></WithChrome>
           <ScrollToTop />
           <Routes>
 
@@ -38,6 +42,7 @@ function App() {
             <Route path='/user/home' element={<Waiting />} />
             <Route path='/admin' element={<AdminLogin />} />
             <Route path='/admin/home' element={<AdminHome />} />
+            <Route path='/admin/home/test' element={<AdminDashboardPage />} />
             <Route path='/admin/add/panel' element={<AdminPannel />} />
             <Route path='/admin/membership/data' element={<MembersData />} />
             <Route path='/admin/membership/panel' element={<DeadlinePannel />} />
@@ -48,7 +53,7 @@ function App() {
           </Routes>
           <ConditionalMonthTimer />
           {/* <ConditionalFooter /> */}
-          <Footer />
+          <WithChrome><Footer /></WithChrome>
         </Router>
       </div>
     </GymState>
@@ -71,6 +76,11 @@ function App() {
 
 //   return !hideOnRoutes.includes(location.pathname) && <Footer />;
 // }
+
+function WithChrome({ children }) {
+  const location = useLocation();
+  return CHROMELESS_ROUTES.includes(location.pathname) ? null : children;
+}
 
 // Helper component to conditionally display MonthTimer
 function ConditionalMonthTimer() {
