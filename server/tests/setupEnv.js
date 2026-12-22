@@ -7,3 +7,7 @@ process.env.USER = "gym@example.com";
 process.env.APP_PASSWORD = "test-app-password";
 process.env.PRIVATE_KEY = "test-private-key";
 process.env.CLIENT_EMAIL = "svc@example.com";
+
+process.env.PAYMENT_TOKEN_SECRET = "test-payment-secret";
+process.env.GYM_UPI_ID = "gym@testbank";
+process.env.GYM_WHATSAPP_NUMBER = "919000000000";

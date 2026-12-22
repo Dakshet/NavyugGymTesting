@@ -70,8 +70,8 @@ const AdminPannel = () => {
             <hr />
             {pendingData === 1 ? (<p className='emptyParaMsg'>You're up to date! No new requests.</p>) :
                 <div className="adminPanelBox">
-                    {pendingData.map((data, index) => {
-                        return <AdminPannelInner key={index} data={data} pendingData={pendingData} setPendingData={setPendingData} />
+                    {pendingData.map((data) => {
+                        return <AdminPannelInner key={data[4]} data={data} pendingData={pendingData} setPendingData={setPendingData} />
                     })}
                 </div>}
         </div>

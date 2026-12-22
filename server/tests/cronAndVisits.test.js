@@ -1,8 +1,10 @@
 const request = require("supertest");
 const { store, resetFakes, sheetsApi, driveApi, sendMail } = require("./helpers/fakes");
-const { buildApp, adminRow, memberRow, freezeClock } = require("./helpers/testUtils");
+const { buildApp, adminRow, memberRow: baseRow, freezeClock } = require("./helpers/testUtils");
 
 const app = buildApp();
+// Most cases here are about approved members
+const memberRow = (overrides) => baseRow({ paid: "Yes", ...overrides });
 const cron = () => request(app).get("/user/cron/daily").set("Authorization", "Bearer test-cron-secret");
 
 beforeEach(() => {
@@ -121,12 +123,20 @@ describe("GET /user/cron/daily reminders", () => {
     });
 });
 
+test("pending applicants get no reminder emails", async () => {
+    resetFakes({ userRows: [baseRow({ start: "10-11-2026", end: "15-11-2026" })] });
+
+    await cron();
+
+    expect(sendMail).not.toHaveBeenCalled();
+});
+
 describe("GET /user/cron/daily purge", () => {
-    test("clears rows and deletes photos for members expired more than 15 days ago", async () => {
+    test("clears rows and deletes photos for members expired more than 5 days ago", async () => {
         resetFakes({
             userRows: [
-                memberRow({ fileId: "expired", end: "25-10-2026" }),
-                memberRow({ fileId: "grace-edge", end: "26-10-2026" }),
+                memberRow({ fileId: "expired", end: "04-11-2026" }),
+                memberRow({ fileId: "grace-edge", end: "05-11-2026" }),
                 memberRow({ fileId: "active", end: "01-11-2027" }),
                 [],
             ],
@@ -138,14 +148,66 @@ describe("GET /user/cron/daily purge", () => {
         expect(res.body.Data.purge).toEqual({ removed: 1, failed: 0 });
         expect(driveApi.files.delete).toHaveBeenCalledTimes(1);
         expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "expired" });
-        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A2:Q2");
+        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A2:U2");
         expect(store.UserData).toHaveLength(5);
         expect(store.UserData[1]).toEqual([]);
         expect(store.UserData[2][4]).toBe("grace-edge");
     });
 
+    test("removes unpaid applications submitted more than 2 days ago, and logs it", async () => {
+        resetFakes({
+            userRows: [
+                baseRow({ fileId: "unpaid-old", start: "7-11-2026" }),
+                baseRow({ fileId: "unpaid-edge", start: "08-11-2026" }),
+                memberRow({ fileId: "paid-old", start: "07-11-2026" }),
+            ],
+        });
+
+        const res = await cron();
+
+        expect(res.body.Data.purge).toEqual({ removed: 1, failed: 0 });
+        expect(store.UserData[1]).toEqual([]);
+        expect(store.UserData[2][4]).toBe("unpaid-edge");
+        expect(store.UserData[3][4]).toBe("paid-old");
+        expect(console.log).toHaveBeenCalledWith(expect.stringMatching(/sheet row 2.*unpaid/i));
+    });
+
+    test("re-checks the row first, so a member approved mid-run is kept", async () => {
+        resetFakes({ userRows: [baseRow({ fileId: "late", start: "01-11-2026" })] });
+        const readSheet = sheetsApi.spreadsheets.values.get.getMockImplementation();
+        sheetsApi.spreadsheets.values.get.mockImplementation(async (args) => {
+            if (args.range !== "UserData") store.UserData[1][11] = "Yes";
+            return readSheet(args);
+        });
+
+        const res = await cron();
+
+        expect(res.body.Data.purge).toEqual({ removed: 0, failed: 0 });
+        expect(driveApi.files.delete).not.toHaveBeenCalled();
+        expect(store.UserData[1][4]).toBe("late");
+    });
+
+    test.each(["", "not-a-date", "25/10/2026", "31-02-2026"])("never deletes a member whose end date is unreadable: %p", async (end) => {
+        resetFakes({ userRows: [memberRow({ fileId: "bad-date", end }), memberRow({ fileId: "expired", end: "1-1-2026" })] });
+
+        const res = await cron();
+
+        expect(res.status).toBe(200);
+        expect(store.UserData[1][4]).toBe("bad-date");
+        expect(store.UserData[2]).toEqual([]);
+    });
+
+    test("clears the row when the photo is already gone from Drive", async () => {
+        resetFakes({ userRows: [memberRow({ fileId: "expired", end: "04-11-2026" })] });
+        driveApi.files.delete.mockRejectedValue(Object.assign(new Error("File not found"), { code: 404 }));
+
+        const res = await cron();
+
+        expect(res.body.Data.purge).toEqual({ removed: 1, failed: 0 });
+    });
+
     test("keeps the row when its Drive photo cannot be deleted, and reports failure", async () => {
-        resetFakes({ userRows: [memberRow({ fileId: "expired", end: "25-10-2026" })] });
+        resetFakes({ userRows: [memberRow({ fileId: "expired", end: "04-11-2026" })] });
         driveApi.files.delete.mockRejectedValue(new Error("drive down"));
 
         const res = await cron();

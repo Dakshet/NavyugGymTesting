@@ -1,20 +1,15 @@
 const express = require("express");
-const { createUser, loginAdmin, fetchFeesPendingData, searchUser, feesDeadlineData, acceptFeesPayment, deletePendingUserData, fetchImage, fetchHomeData, feesSubscriptionEndData, runDailyMaintenance, fetchDataMonthWise, fetchDaysForSubscriptionEnd, countWebVisit } = require("../controllers/user");
+const { createUser, loginAdmin, fetchFeesPendingData, searchUser, feesDeadlineData, acceptFeesPayment, deletePendingUserData, fetchImage, fetchHomeData, feesSubscriptionEndData, runDailyMaintenance, fetchDataMonthWise, fetchDaysForSubscriptionEnd, countWebVisit, fetchPaymentDetails } = require("../controllers/user");
 const { fetchUser } = require("../middleware/fetchUser");
 const { verifyCron } = require("../middleware/verifyCron");
-const multer = require('multer')
+const { uploadPhoto } = require("../middleware/uploadPhoto");
 
 const router = express.Router();
 
 
-// Custom Storage engine for multer
-const googleDriveStorage = multer.memoryStorage();
-
-const upload = multer({ storage: googleDriveStorage });
-
-
-
-router.post("/signup", upload.single("uPhoto"), createUser);
+router.post("/signup", uploadPhoto, createUser);
+// Public: the signed token in the URL is the authorisation
+router.get("/payment/:token", fetchPaymentDetails);
 router.post("/login/admin", loginAdmin);
 router.get("/admin/feespending", fetchUser, fetchFeesPendingData);
 router.get("/admin/search/", fetchUser, searchUser);

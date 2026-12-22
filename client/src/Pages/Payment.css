@@ -1,0 +1,60 @@
+.payment {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-direction: column;
+    gap: 14px;
+    min-height: 80vh;
+    width: 100%;
+    padding: 100px 16px 40px;
+    text-align: center;
+}
+
+.payment h2 {
+    font-size: 32px;
+    color: red;
+}
+
+.paymentAmount {
+    font-size: 40px;
+    font-weight: 800;
+}
+
+.paymentQr {
+    background: white;
+    border-radius: 10px;
+}
+
+.payment .paymentBtn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: 320px;
+    min-height: 48px;
+    padding: 10px 16px;
+    border: 2px solid red;
+    border-radius: 10px;
+    background: black;
+    color: white;
+    font-size: 16px;
+    font-weight: 700;
+    text-decoration: none;
+    cursor: pointer;
+}
+
+/* A upi:// link opens an app, so it is only useful on a phone */
+.payment .paymentUpi {
+    display: none;
+}
+
+@media (max-width: 740px) {
+    .payment .paymentUpi {
+        display: flex;
+        background: red;
+    }
+
+    .payment h2 {
+        font-size: 26px;
+    }
+}

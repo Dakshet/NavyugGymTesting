@@ -173,16 +173,16 @@ describe('aceeptMemberRequest / deleteMemberRequest', () => {
         global.fetch.mockClear();
     };
 
-    test('accept removes the member from the list immediately and sends the amount', async () => {
+    test('accept removes the member from the list once the server confirms, and sends no amount', async () => {
         await loadTwoPending();
         global.fetch.mockReturnValue(reply({ success: true, Data: 'Successfully Add Member' }));
 
-        await act(async () => { await ctx.aceeptMemberRequest('a', '3000', 'Yes'); });
+        await act(async () => { await ctx.aceeptMemberRequest('a'); });
 
         expect(global.fetch).toHaveBeenCalledWith(`${HOST}/user/admin/feesaccept/a`, expect.objectContaining({
             method: 'PUT',
-            body: JSON.stringify({ amount: '3000' }),
         }));
+        expect(global.fetch.mock.calls[0][1].body).toBeUndefined();
         expect(shown('pending').map((row) => row[4])).toEqual(['b']);
         expect(window.alert).toHaveBeenCalledWith('Successfully Add Member');
     });
@@ -193,16 +193,26 @@ describe('aceeptMemberRequest / deleteMemberRequest', () => {
         await act(async () => { await ctx.fetchFeesPendingData(); });
         global.fetch.mockReturnValue(reply({ success: true, Data: 'ok' }));
 
-        await act(async () => { await ctx.aceeptMemberRequest('a', '3000', 'Yes'); });
+        await act(async () => { await ctx.aceeptMemberRequest('a'); });
 
         expect(shown('pending')).toBe(1);
+    });
+
+    test('a refused approval keeps the member in the list and shows the reason', async () => {
+        await loadTwoPending();
+        global.fetch.mockReturnValue(reply({ success: false, Error: 'The fee for this member is unknown.' }, { ok: false, status: 422 }));
+
+        await act(async () => { await ctx.aceeptMemberRequest('a'); });
+
+        expect(shown('pending').map((row) => row[4])).toEqual(['a', 'b']);
+        expect(window.alert).toHaveBeenCalledWith('The fee for this member is unknown.');
     });
 
     test('accept forces the expired-token flow on a 400', async () => {
         await loadTwoPending();
         global.fetch.mockReturnValue(reply({}, { ok: false, status: 400 }));
 
-        await act(async () => { await ctx.aceeptMemberRequest('a', '3000', 'Yes'); });
+        await act(async () => { await ctx.aceeptMemberRequest('a'); });
 
         expect(shown('pending')).toBe(0);
         expect(localStorage.getItem('gymdata')).toBeNull();

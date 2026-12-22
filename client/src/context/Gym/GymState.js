@@ -221,15 +221,8 @@ const GymState = (props) => {
     }
 
 
-    // Get search user data
-    const aceeptMemberRequest = async (id, amount, pStatus) => {
-
-        const acceptFeesArray = pendingData.filter((ids) => ids[4] !== id);
-
-        setPendingData(acceptFeesArray);
-        if (acceptFeesArray.length === 0) {
-            setPendingData(1);
-        }
+    // Approve a pending member. The server decides the amount and the payment method.
+    const aceeptMemberRequest = async (id) => {
 
         try {
             const response = await fetch(`${host}/user/admin/feesaccept/${id}`, {
@@ -237,37 +230,33 @@ const GymState = (props) => {
                 headers: {
                     "Content-Type": "application/json",
                     "auth_token": localStorage.getItem("gymdata")
-                    // "auth_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjp7ImlkIjoiODEwNDEzMDE3NiJ9LCJpYXQiOjE3MzA5MDM0MjN9.Af9xlNcXZfd7k2Ycdao3M8FoEnfKcv3plTHwCV_jPgI"
-                },
-                body: JSON.stringify({ amount })
+                }
             })
 
+            const json = await response.json();
+
             if (response.ok) {
-                const json = await response.json();
-
-                if (json.Data) {
-                    alert(json.Data);
-                }
-
-                else {
-                    console.log(json.Error);
-                }
+                // Removed only after the server confirms, so a failed approval stays in the list
+                setPendingData((prev) => {
+                    if (!Array.isArray(prev)) return prev;
+                    const remaining = prev.filter((row) => row[4] !== id);
+                    return remaining.length === 0 ? 1 : remaining;
+                });
+                alert(json.Data);
+            }
+            else if (response.status === 400) {
+                alert("Expired token. Please log in again.")
+                localStorage.removeItem("gymdata")
+                setPendingData(0)
             }
             else {
-                if (response.status === 400) {
-                    alert("Expired token. Please log in again.")
-                    localStorage.removeItem("gymdata")
-                    setPendingData(0)
-                }
-                else {
-                    console.log(`Error fetching accept member request: ${response.status} ${response.statusText}`)
-                }
+                alert(json.Error);
             }
 
         } catch (error) {
             // Catch any network or unexpected errors
             console.error("Error fetching the accept member request:", error);
-
+            alert("Network error. Refresh the list to check whether the member was approved.");
         }
     }
 

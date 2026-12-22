@@ -111,13 +111,13 @@ describe("GET /user/admin/feesdeadline", () => {
 });
 
 describe("GET /user/admin/feesend", () => {
-    test("returns members expired within the 15-day grace window, and is read-only", async () => {
+    test("returns members expired within the 5-day grace window, and is read-only", async () => {
         resetFakes({
             userRows: [
                 memberRow({ fileId: "today", end: "10-11-2026" }),
                 memberRow({ fileId: "yesterday", end: "09-11-2026" }),
-                memberRow({ fileId: "grace-edge", end: "26-10-2026" }),
-                memberRow({ fileId: "purgeable", end: "25-10-2026" }),
+                memberRow({ fileId: "grace-edge", end: "05-11-2026" }),
+                memberRow({ fileId: "purgeable", end: "04-11-2026" }),
                 memberRow({ fileId: "future", end: "20-11-2026" }),
                 [],
             ],
@@ -136,18 +136,20 @@ describe("GET /user/admin/feesend", () => {
 describe("PUT /user/admin/feesaccept/:id", () => {
     beforeEach(() => {
         resetFakes({
-            userRows: [memberRow({ fileId: "other", email: "other@example.com" }), memberRow({ fileId: "target", email: "rahul@example.com", name: "rahul sharma" })],
+            userRows: [memberRow({ fileId: "other", email: "other@example.com" }), memberRow({ fileId: "target", email: "rahul@example.com", name: "rahul sharma", amount: "6000", mode: "Online" })],
             adminRows: [adminRow({ name: "Test Admin" })],
         });
     });
 
-    test("records payment and admin name, then emails the PDF receipt", async () => {
+    test("records the stored amount, admin, method and payment date, then emails the PDF receipt", async () => {
+        // The client-sent amount must be ignored
         const res = await asAdmin(request(app).put("/user/admin/feesaccept/target")).send({ amount: "3000" });
 
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ success: true, Data: "Successfully Add Member" });
-        expect(sheetsApi.spreadsheets.values.update.mock.calls[0][0].range).toBe("UserData!L3");
-        expect(store.UserData[2].slice(11, 14)).toEqual(["Yes", "3000", "Test Admin"]);
+        expect(store.UserData[2].slice(11, 14)).toEqual(["Yes", 6000, "Test Admin"]);
+        expect(store.UserData[2].slice(19)).toEqual(["UPI", "10-11-2026"]);
+        expect(store.UserData[2].slice(5, 7)).toEqual(["01-11-2026", "01-11-2027"]);
         expect(store.UserData[1][11]).toBe("No");
 
         expect(sendMail).toHaveBeenCalledTimes(1);
@@ -159,12 +161,47 @@ describe("PUT /user/admin/feesaccept/:id", () => {
         expect(Buffer.isBuffer(mail.attachments[0].content)).toBe(true);
     });
 
+    test("records an offline payment as Cash", async () => {
+        resetFakes({ userRows: [memberRow({ fileId: "target", amount: "3000", mode: "Offline" })], adminRows: [adminRow()] });
+
+        await asAdmin(request(app).put("/user/admin/feesaccept/target"));
+
+        expect(store.UserData[1][19]).toBe("Cash");
+    });
+
+    test("works out the fee from the address for applications saved before amounts were stored", async () => {
+        resetFakes({ userRows: [memberRow({ fileId: "target", amount: "", address: "Dongri, Mumbai" })], adminRows: [adminRow()] });
+
+        const res = await asAdmin(request(app).put("/user/admin/feesaccept/target"));
+
+        expect(res.status).toBe(200);
+        expect(store.UserData[1][12]).toBe(6000);
+    });
+
+    test("refuses to approve when no amount can be determined", async () => {
+        resetFakes({ userRows: [memberRow({ fileId: "target", amount: "", address: "Thane" })], adminRows: [adminRow()] });
+
+        const res = await asAdmin(request(app).put("/user/admin/feesaccept/target"));
+
+        expect(res.status).toBe(422);
+        expect(store.UserData[1][11]).toBe("No");
+        expect(sendMail).not.toHaveBeenCalled();
+    });
+
+    test("does not approve or email the same member twice", async () => {
+        await asAdmin(request(app).put("/user/admin/feesaccept/target"));
+        const res = await asAdmin(request(app).put("/user/admin/feesaccept/target"));
+
+        expect(res.status).toBe(409);
+        expect(sendMail).toHaveBeenCalledTimes(1);
+    });
+
     test("returns 404 and sends nothing for an unknown member", async () => {
         const res = await asAdmin(request(app).put("/user/admin/feesaccept/missing")).send({ amount: "3000" });
 
         expect(res.status).toBe(404);
         expect(res.body).toEqual({ success: false, Error: "Member not found!" });
-        expect(sheetsApi.spreadsheets.values.update).not.toHaveBeenCalled();
+        expect(sheetsApi.spreadsheets.values.batchUpdate).not.toHaveBeenCalled();
         expect(sendMail).not.toHaveBeenCalled();
     });
 
@@ -180,7 +217,7 @@ describe("PUT /user/admin/feesaccept/:id", () => {
     });
 
     test("returns 500 when the sheet write fails", async () => {
-        sheetsApi.spreadsheets.values.update.mockRejectedValue(new Error("write failed"));
+        sheetsApi.spreadsheets.values.batchUpdate.mockRejectedValue(new Error("write failed"));
 
         const res = await asAdmin(request(app).put("/user/admin/feesaccept/target")).send({ amount: "3000" });
 
@@ -199,7 +236,7 @@ describe("DELETE /user/admin/deletedata/:id", () => {
 
         expect(res.status).toBe(200);
         expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "remove" });
-        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A3:Q3");
+        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A3:U3");
         expect(store.UserData).toHaveLength(3);
         expect(store.UserData[2]).toEqual([]);
         expect(store.UserData[1][4]).toBe("keep");
@@ -263,15 +300,15 @@ describe("GET /user/admin/fetchimage/:id", () => {
 });
 
 describe("GET /user/admin/homedata", () => {
-    test("counts insiders, outsiders, time slots and age groups for paid-amount members only", async () => {
+    test("counts insiders, outsiders, time slots and age groups for approved members only", async () => {
         resetFakes({
             adminRows: [adminRow({ name: "Test Admin Kumar" })],
             userRows: [
-                memberRow({ amount: "2000", workout: "Morning", age: "14" }),
-                memberRow({ amount: "3000", workout: "Evening", age: "18" }),
-                memberRow({ amount: "5000", workout: "Morning", age: "25" }),
-                memberRow({ amount: "6000", workout: "Evening", age: "45" }),
-                memberRow({ amount: "", workout: "Morning", age: "30" }),
+                memberRow({ paid: "Yes", amount: "2000", workout: "Morning", age: "14" }),
+                memberRow({ paid: "Yes", amount: "3000", workout: "Evening", age: "18" }),
+                memberRow({ paid: "Yes", amount: "5000", workout: "Morning", age: "25" }),
+                memberRow({ paid: "Yes", amount: "6000", workout: "Evening", age: "45" }),
+                memberRow({ paid: "No", amount: "3000", workout: "Morning", age: "30" }),
                 [],
             ],
         });

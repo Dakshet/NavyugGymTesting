@@ -8,6 +8,7 @@ const sheetsApi = {
         values: {
             get: jest.fn(),
             update: jest.fn(),
+            batchUpdate: jest.fn(),
             append: jest.fn(),
             clear: jest.fn(),
         },
@@ -32,9 +33,11 @@ function parseRange(range) {
 }
 
 function installDefaultBehaviour() {
-    sheetsApi.spreadsheets.values.get.mockImplementation(async ({ range }) => ({
-        data: { values: store[parseRange(range).sheet].map((row) => [...row]) },
-    }));
+    sheetsApi.spreadsheets.values.get.mockImplementation(async ({ range }) => {
+        const { sheet, row } = parseRange(range);
+        const rows = row ? store[sheet].slice(row - 1, row) : store[sheet];
+        return { data: { values: rows.map((cells) => [...cells]) } };
+    });
 
     sheetsApi.spreadsheets.values.update.mockImplementation(async ({ range, resource }) => {
         const { sheet, col, row } = parseRange(range);
@@ -43,6 +46,16 @@ function installDefaultBehaviour() {
         const target = rows[row - 1];
         resource.values[0].forEach((value, offset) => {
             target[col + offset] = value;
+        });
+        return { status: 200 };
+    });
+
+    sheetsApi.spreadsheets.values.batchUpdate.mockImplementation(async ({ resource }) => {
+        resource.data.forEach(({ range, values }) => {
+            const { sheet, col, row } = parseRange(range);
+            values[0].forEach((value, offset) => {
+                store[sheet][row - 1][col + offset] = value;
+            });
         });
         return { status: 200 };
     });
@@ -67,6 +80,7 @@ function installDefaultBehaviour() {
 function resetFakes({ userRows = [], adminRows = [] } = {}) {
     sheetsApi.spreadsheets.values.get.mockReset();
     sheetsApi.spreadsheets.values.update.mockReset();
+    sheetsApi.spreadsheets.values.batchUpdate.mockReset();
     sheetsApi.spreadsheets.values.append.mockReset();
     sheetsApi.spreadsheets.values.clear.mockReset();
     driveApi.files.create.mockReset();

@@ -46,6 +46,7 @@ const AdminPannelModal = ({ data, openAddPanelUserInfo, setOpenAddPanelUserInfo 
                     </div>
                     <div className="combinationData">
                         <h6>Fess Paid: {data[11]}</h6>
+                        <h6>Payment: {data[16] || "Offline"}</h6>
                     </div>
                 </div>
             </div>

@@ -1,11 +1,13 @@
 import React from 'react';
-import { render, screen, waitFor, fireEvent } from '@testing-library/react';
+import { render, screen, act, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter, Routes, Route } from 'react-router-dom';
+import { MemoryRouter, Routes, Route, useParams } from 'react-router-dom';
 import Home from './Home';
 import GymContext from '../context/Gym/GymContext';
 
 const countWebVisit = jest.fn();
+
+const PaymentStub = () => <div>Payment page {useParams().token}</div>;
 
 const renderHome = () => render(
     <GymContext.Provider value={{ countWebVisit }}>
@@ -13,6 +15,7 @@ const renderHome = () => render(
             <Routes>
                 <Route path="/" element={<Home />} />
                 <Route path="/user/home" element={<div>Waiting page</div>} />
+                <Route path="/payment/:token" element={<PaymentStub />} />
             </Routes>
         </MemoryRouter>
     </GymContext.Provider>
@@ -38,8 +41,12 @@ const fillValidForm = () => {
     userEvent.type(screen.getByLabelText('AGE'), '26');
     userEvent.selectOptions(screen.getByLabelText('Blood Group'), 'O+');
     userEvent.selectOptions(screen.getByLabelText('Workout Time'), 'Morning');
+    userEvent.click(screen.getByRole('radio', { name: /Pay offline/ }));
     userEvent.click(screen.getByRole('checkbox'));
 };
+
+const submit = () => userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+const respondWith = (body) => global.fetch.mockResolvedValue({ json: async () => body });
 
 beforeEach(() => {
     countWebVisit.mockReset();
@@ -100,8 +107,8 @@ describe('signup form', () => {
         expect(window.alert).toHaveBeenCalledWith('File size should not exceed 5 MB.');
     });
 
-    test('submits the multipart form and moves to the waiting page on success', async () => {
-        global.fetch.mockResolvedValue({ json: async () => ({ success: true }) });
+    test('submits the multipart form and moves to the waiting page for an offline payment', async () => {
+        respondWith({ success: true, Data: { paymentMode: 'Offline' } });
         renderHome();
 
         fillValidForm();
@@ -117,18 +124,104 @@ describe('signup form', () => {
         expect(options.body.get('mobileNo')).toBe('9000000001');
         expect(options.body.get('bloodGroup')).toBe('O+');
         expect(options.body.get('workoutTime')).toBe('Morning');
+        expect(options.body.get('paymentMode')).toBe('Offline');
         expect(options.body.get('uPhoto')).toBeInstanceOf(File);
     });
 
-    test('shows the server error and stays on the form when signup fails', async () => {
-        global.fetch.mockResolvedValue({ json: async () => ({ success: false, Error: 'Internal Serval Error Occured!' }) });
+    test('moves to the payment page with the token for an online payment', async () => {
+        respondWith({ success: true, Data: { paymentMode: 'Online', paymentToken: 'abc.def' } });
         renderHome();
 
         fillValidForm();
-        userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+        userEvent.click(screen.getByRole('radio', { name: /Pay online/ }));
+        submit();
 
-        await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Internal Serval Error Occured!'));
-        expect(screen.queryByText('Waiting page')).not.toBeInTheDocument();
-        expect(screen.getByText('Upload your image')).toBeInTheDocument();
+        expect(await screen.findByText('Payment page abc.def')).toBeInTheDocument();
+        expect(global.fetch.mock.calls[0][1].body.get('paymentMode')).toBe('Online');
+    });
+
+    const expectOtherFieldsKept = () => {
+        expect(screen.getByLabelText('Full Name')).toHaveValue('Rahul Sharma');
+        expect(screen.getByLabelText('Blood Group')).toHaveValue('O+');
+        expect(screen.getByLabelText('Workout Time')).toHaveValue('Morning');
+        expect(screen.getByRole('radio', { name: /Pay offline/ })).toBeChecked();
+        expect(screen.getByRole('checkbox')).toBeChecked();
+        // The photo is still held, so the empty file input must not block the next submit
+        expect(screen.queryByText('Upload your image')).not.toBeInTheDocument();
+        expect(photoInput()).not.toBeRequired();
+    };
+
+    test('an address error empties and focuses only the address box', async () => {
+        respondWith({ success: false, Field: 'address', Error: 'Please enter your current address.' });
+        renderHome();
+
+        fillValidForm();
+        submit();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Please enter your current address.');
+        expect(screen.getByLabelText('Address')).toHaveValue('');
+        await waitFor(() => expect(screen.getByLabelText('Address')).toHaveFocus());
+        expect(screen.getByLabelText('Email')).toHaveValue('rahul@example.com');
+        expectOtherFieldsKept();
+    });
+
+    test('an existing email is reported at the email box and keeps what was typed', async () => {
+        respondWith({ success: false, Field: 'email', Error: 'already present' });
+        renderHome();
+
+        fillValidForm();
+        submit();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('already present');
+        await waitFor(() => expect(screen.getByLabelText('Email')).toHaveFocus());
+        expect(screen.getByLabelText('Email')).toHaveValue('rahul@example.com');
+        expect(screen.getByLabelText('Address')).toHaveValue('Mumbai');
+        expectOtherFieldsKept();
+    });
+
+    test('any other server error is shown on the form, which can be submitted again', async () => {
+        respondWith({ success: false, Error: 'Internal Serval Error Occured!' });
+        renderHome();
+
+        fillValidForm();
+        submit();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Internal Serval Error Occured!');
+        expectOtherFieldsKept();
+
+        respondWith({ success: true, Data: { paymentMode: 'Offline' } });
+        submit();
+        expect(await screen.findByText('Waiting page')).toBeInTheDocument();
+    });
+
+    test('a network failure stops the loader and shows a message', async () => {
+        global.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+        renderHome();
+
+        fillValidForm();
+        submit();
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Network error, please try again.');
+        expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled();
+        expectOtherFieldsKept();
+    });
+
+    test('a request that never answers is aborted after a minute', async () => {
+        global.fetch.mockImplementation((_url, { signal }) => new Promise((_resolve, reject) => {
+            signal.addEventListener('abort', () => reject(new Error('Aborted')));
+        }));
+        renderHome();
+        fillValidForm();
+
+        jest.useFakeTimers();
+        try {
+            submit();
+            expect(screen.queryByRole('button', { name: 'Submit' })).not.toBeInTheDocument();
+            await act(async () => { jest.advanceTimersByTime(60000); });
+        } finally {
+            jest.useRealTimers();
+        }
+
+        expect(await screen.findByRole('alert')).toHaveTextContent('Network error, please try again.');
     });
 });

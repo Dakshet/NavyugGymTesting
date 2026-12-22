@@ -10,7 +10,7 @@ const setPendingData = jest.fn();
 const aceeptMemberRequest = jest.fn();
 const deleteMemberRequest = jest.fn();
 
-const row = (id, name) => [name, `${name}@example.com`, '9000000001', 'Byculla Mumbai Maharashtra India', id, '05-11-2026'];
+const row = (id, name) => [name, `${name}@example.com`, '9000000001', 'Byculla Mumbai Maharashtra India', id, '05-11-2026', '05-11-2027', '2000-01-01', '26', 'O+', 'Morning', 'No', '6000', '', 'No', 'No', 'Online'];
 
 const renderPanel = (pendingData) => render(
     <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, aceeptMemberRequest, deleteMemberRequest }}>
@@ -70,14 +70,40 @@ test('lists every pending application with its count', () => {
     expect(screen.getByText('Name: PRIYA')).toBeInTheDocument();
 });
 
-test('approving submits the member id with the chosen amount and paid status', async () => {
+test('shows the stored fee and payment mode instead of asking for an amount', () => {
     renderPanel([row('file-a', 'rahul')]);
 
-    userEvent.selectOptions(screen.getByLabelText('Amount'), '6000');
+    expect(screen.getByText('Amount: ₹6000')).toBeInTheDocument();
+    // On the card and in the details popup
+    expect(screen.getAllByText('Payment: Online')).toHaveLength(2);
+    expect(screen.queryByLabelText('Amount')).not.toBeInTheDocument();
+});
+
+test('approving sends only the member id, and only once while the request is running', async () => {
+    let finish;
+    aceeptMemberRequest.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    renderPanel([row('file-a', 'rahul')]);
+
     userEvent.selectOptions(screen.getByLabelText('Paid Status:'), 'Yes');
     userEvent.click(screen.getByRole('button', { name: 'Submit' }));
 
-    await waitFor(() => expect(aceeptMemberRequest).toHaveBeenCalledWith('file-a', '6000', 'Yes'));
+    expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Delete' })).toBeDisabled();
+    expect(aceeptMemberRequest).toHaveBeenCalledTimes(1);
+    expect(aceeptMemberRequest).toHaveBeenCalledWith('file-a');
+
+    finish();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled());
+});
+
+test('does not approve a member marked as not paid', () => {
+    renderPanel([row('file-a', 'rahul')]);
+
+    userEvent.selectOptions(screen.getByLabelText('Paid Status:'), 'No');
+    userEvent.click(screen.getByRole('button', { name: 'Submit' }));
+
+    expect(aceeptMemberRequest).not.toHaveBeenCalled();
+    expect(screen.getByRole('alert')).toHaveTextContent('Approve only after the payment is received.');
 });
 
 test('Delete removes the member by its file id', () => {

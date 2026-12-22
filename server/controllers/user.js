@@ -9,6 +9,8 @@ const { jsPDF } = require("jspdf");     // Import the jsPDF library
 require("jspdf-autotable"); // Import jsPDF autoTable plugin
 const TOKEN_EXPIRATION = "45m";     // Token will expire in 1 hour (use other formats like '2d', '10m', '365d' as needed
 const bcrypt = require("bcryptjs")
+const { getMembershipFee, CAMPUS_FEE, NEARBY_FEE } = require("../services/addressPricing");
+const { assertPaymentConfigured, createPaymentToken, verifyPaymentToken, buildPaymentDetails } = require("../services/payment");
 
 
 // Keys 
@@ -16,6 +18,14 @@ const private_key = process.env.PRIVATE_KEY
 const client_email = process.env.CLIENT_EMAIL
 const spreadsheetId = process.env.SPREADSHEETID
 const PHOTO_FOLDER_ID = process.env.DRIVE_PHOTO_FOLDER_ID
+
+// UserData column positions (0-based) used by the signup, payment and cleanup code
+const COL = {
+    NAME: 0, EMAIL: 1, MOBILE: 2, ADDRESS: 3, FILE_ID: 4, START_DATE: 5, END_DATE: 6,
+    PAID: 11, AMOUNT: 12, PAYMENT_MODE: 16,
+};
+const LAST_COLUMN = "U";
+const PAYMENT_MODE = { ONLINE: "Online", OFFLINE: "Offline" };
 
 
 // Get Auth Here
@@ -97,8 +107,13 @@ function getIstDateParts(date = new Date()) {
     return { year: partValue("year"), month: partValue("month"), day: partValue("day") };
 }
 
+// Sheet date format: DD-MM-YYYY
+function formatSheetDate({ year, month, day }) {
+    return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`;
+}
+
 // Method
-async function createPdf(fullName, fullInfo, amount, userName) {
+async function createPdf(fullName, fullInfo, amount, userName, paymentMethod) {
     // Create a new instance of jsPDF
     const doc = new jsPDF();
 
@@ -173,7 +188,7 @@ async function createPdf(fullName, fullInfo, amount, userName) {
     // Add table headers
     const headers = ['    Sr No.', '    Workout Type', '                 Plan Validity', '   Payment Method', ' Amount'];
     const rows = [
-        ["       1", "           Gym", `    ${fullInfo[5]}    To    ${fullInfo[6]}`, "              Cash", `    ${amount}`],
+        ["       1", "           Gym", `    ${fullInfo[5]}    To    ${fullInfo[6]}`, `              ${paymentMethod}`, `    ${amount}`],
         ["", "", "", "              Total", `    ${amount}`]
     ];
 
@@ -320,108 +335,174 @@ async function deleteDrivePhoto(fileId) {
     }
 }
 
+function capitalizeFullName(fullName) {
+    return fullName.split(" ").map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(" ");
+}
+
+function findRowByEmail(data, email) {
+    return data.findIndex((row) => row.length > 0 && normalizeEmail(row[COL.EMAIL]) === email);
+}
+
+function findRowByFileId(data, fileId) {
+    return data.findIndex((row) => row.length > 0 && row[COL.FILE_ID] === fileId);
+}
+
+// Returns { Field, Error } for the first problem, or null. The address goes first because it decides the fee.
+function findSignupError({ fName, mobileNo, address, paymentMode }, email, file) {
+    if (getMembershipFee(address) === null) {
+        return { Field: "address", Error: "Please enter your current address." };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return { Field: "email", Error: "Please enter a valid email address." };
+    }
+    if (!String(fName ?? "").trim()) {
+        return { Field: "fName", Error: "Please enter your full name." };
+    }
+    if (!/^\d{10}$/.test(mobileNo ?? "")) {
+        return { Field: "mobileNo", Error: "Please enter a 10-digit mobile number." };
+    }
+    if (!Object.values(PAYMENT_MODE).includes(paymentMode)) {
+        return { Field: "paymentMode", Error: "Please choose how you will pay." };
+    }
+    if (!file) {
+        return { Field: "uPhoto", Error: "Please upload your photo." };
+    }
+    return null;
+}
+
+// Answers a signup whose email is already in the sheet. Normally that is refused, but a member whose
+// connection dropped after an online signup was saved gets their payment link again instead of being stuck.
+// Email and mobile must both match, so knowing someone's email alone reveals nothing more.
+function respondToExistingEmail(res, row, { mobileNo, paymentMode }) {
+    const isRetry = row[COL.PAID] === "No"
+        && row[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE
+        && paymentMode === PAYMENT_MODE.ONLINE
+        && String(row[COL.MOBILE]) === mobileNo;
+
+    if (isRetry) {
+        return res.status(200).json({ success: true, Data: { paymentMode, paymentToken: createPaymentToken(row[COL.FILE_ID]) } })
+    }
+    return res.status(409).json({ success: false, Field: "email", Error: "already present" })
+}
+
 // Create New Gym Member
 async function createUser(req, res) {
     let newFileId = null;
     try {
-        //Destructure the request 
-        const { fName, mobileNo, address, dOB, age, bloodGroup, workoutTime } = req.body;
+        const { fName, mobileNo, address, dOB, age, bloodGroup, workoutTime, paymentMode } = req.body;
         const email = normalizeEmail(req.body.email);
+        const file = req.file;
 
-        let fullName = fName.toLowerCase();
-
-        // Fetch Data
-        let data = await fetchData();
-
-        // Check if email already exists and find the row index
-        let existingUserIndex = -1;
-        for (let i = 0; i < data.length; i++) {
-            if (data[i].length > 0 && normalizeEmail(data[i][1]) === email) {
-                existingUserIndex = i;
-                break;
-            }
+        const signupError = findSignupError(req.body, email, file);
+        if (signupError) {
+            return res.status(400).json({ success: false, ...signupError })
         }
 
-        // The old photo is removed only after the sheet points at the new one (see end of function)
-        const oldFileId = existingUserIndex !== -1 ? data[existingUserIndex][4] : null;
+        const currentData = await fetchData();
+        const existingRow = currentData[findRowByEmail(currentData, email)];
+        if (existingRow) {
+            return respondToExistingEmail(res, existingRow, req.body);
+        }
 
-        // Upload first: if this fails, the existing member record and its photo are left untouched
-        const file = req.file;
+        if (paymentMode === PAYMENT_MODE.ONLINE) {
+            assertPaymentConfigured();
+        }
+
         const driveResponse = await uploadToGoogleDrive(file.buffer, file.mimetype, `${email}.jpg`);
-        const copyImageId = driveResponse.id;
-        newFileId = copyImageId;
+        newFileId = driveResponse.id;
 
+        // The upload takes seconds, so read again: the email or the empty row may have been taken meanwhile
+        const data = await fetchData();
+        const newlyAddedRow = data[findRowByEmail(data, email)];
+        if (newlyAddedRow) {
+            await deleteDrivePhoto(newFileId);
+            newFileId = null;
+            return respondToExistingEmail(res, newlyAddedRow, req.body);
+        }
 
-        // Current date in IST, formatted DD-MM-YYYY
         const { year, month, day } = getIstDateParts();
-        const formattedDate = `${day.toString().padStart(2, '0')}-${month.toString().padStart(2, '0')}-${year}`;
+        const startDate = formatSheetDate({ year, month, day });
 
         // One year later; Date.UTC rolls 29-Feb forward the same way setFullYear did
         const oneYearLater = new Date(Date.UTC(year + 1, month - 1, day));
-        const afterOneYearDate = `${oneYearLater.getUTCDate().toString().padStart(2, '0')}-${(oneYearLater.getUTCMonth() + 1).toString().padStart(2, '0')}-${oneYearLater.getUTCFullYear()}`;
-
-
+        const endDate = formatSheetDate({
+            year: oneYearLater.getUTCFullYear(),
+            month: oneYearLater.getUTCMonth() + 1,
+            day: oneYearLater.getUTCDate(),
+        });
 
         const sheets = await accessGoogleSheet();
-        const auth = await getAuth();
-        const rowValues = [[fullName, email, mobileNo, address, copyImageId, formattedDate, afterOneYearDate, dOB, age, bloodGroup, workoutTime, "No", "", "", "No", "No"]];
-        let response;
+        // Columns A..U. R and S are unused; T (method) and U (payment date) are filled on approval.
+        const rowValues = [[
+            fName.trim().toLowerCase(), email, mobileNo, address, newFileId, startDate, endDate, dOB, age, bloodGroup, workoutTime,
+            "No", getMembershipFee(address), "", "No", "No", paymentMode, "", "", "", "",
+        ]];
 
-        // If user exists, update the existing row with new data
-        if (existingUserIndex !== -1) {
-            // Update existing user row with new data and reset payment fields
-            response = await sheets.spreadsheets.values.update({
+        const emptyIndex = data.findIndex((row) => row.length === 0);
+        if (emptyIndex !== -1) {
+            await sheets.spreadsheets.values.update({
                 spreadsheetId,
-                range: `UserData!A${existingUserIndex + 2}`,
+                range: `UserData!A${emptyIndex + 2}`,
                 valueInputOption: "USER_ENTERED",
                 resource: { values: rowValues }
             })
-        } else {
-            // Checking empty rows for new user
-            let emptyIndex = 0;
-
-            for (let i = 0; i < data.length; i++) {
-                if (data[i].length === 0) {
-                    emptyIndex = i + 1;
-                    break;
-                }
-            }
-
-            //Store user data in the database
-            if (emptyIndex !== 0) {
-                emptyIndex -= 1;
-                response = await sheets.spreadsheets.values.update({
-                    spreadsheetId,
-                    range: `UserData!A${emptyIndex + 2}`,
-                    valueInputOption: "USER_ENTERED",
-                    resource: { values: rowValues }
-                })
-            }
-            else {
-                response = await sheets.spreadsheets.values.append({
-                    auth,
-                    spreadsheetId,
-                    range: "UserData",  //Specify the start cell
-                    valueInputOption: "USER_ENTERED",
-                    resource: { values: rowValues }
-                })
-            }
+        }
+        else {
+            await sheets.spreadsheets.values.append({
+                spreadsheetId,
+                range: "UserData",  //Specify the start cell
+                valueInputOption: "USER_ENTERED",
+                resource: { values: rowValues }
+            })
         }
 
-        // The sheet now references the new photo, so the old one can go
-        if (oldFileId) {
-            await deleteDrivePhoto(oldFileId);
+        const Data = { paymentMode };
+        if (paymentMode === PAYMENT_MODE.ONLINE) {
+            Data.paymentToken = createPaymentToken(newFileId);
         }
-
-        return res.status(200).json({ success: true, Result: response })
+        return res.status(200).json({ success: true, Data })
 
 
     } catch (error) {
-        console.log(error.message);
+        console.error(error.message);
         // Upload succeeded but the sheet did not take it: drop the new photo so Drive has no orphan
         if (newFileId) {
             await deleteDrivePhoto(newFileId);
         }
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// Payment page data. Public: the signed token identifies the application and the amount comes from the sheet.
+async function fetchPaymentDetails(req, res) {
+    try {
+        const fileId = verifyPaymentToken(req.params.token);
+        if (!fileId) {
+            return res.status(401).json({ success: false, Error: "This payment link is invalid or has expired." })
+        }
+
+        const data = await fetchData();
+        const row = data[findRowByFileId(data, fileId)];
+        if (!row) {
+            return res.status(404).json({ success: false, Error: "This application no longer exists. Please fill the form again." })
+        }
+
+        const name = capitalizeFullName(row[COL.NAME]);
+        if (row[COL.PAID] === "Yes") {
+            return res.status(200).json({ success: true, Data: { status: "accepted", name } })
+        }
+
+        const amount = Number(row[COL.AMOUNT]);
+        if (!(amount > 0)) {
+            throw new Error("Stored amount is missing or invalid");
+        }
+
+        const details = await buildPaymentDetails(amount, name);
+        return res.status(200).json({ success: true, Data: { status: "pending", name, ...details } })
+
+    } catch (error) {
+        console.error(error.message);
         return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
@@ -565,14 +646,19 @@ async function searchUser(req, res) {
 
 
 const REMINDER_DAYS_BEFORE_EXPIRY = 5;
-const PURGE_GRACE_DAYS = 15;
+const PURGE_GRACE_DAYS = 5;
+const UNPAID_KEEP_DAYS = 2;
 const COL_FLAG_FIVE_DAY = "O";
 const COL_FLAG_EXPIRY_DAY = "P";
 
-// "DD-MM-YYYY" (sheet format) -> Date at local midnight, comparable with todayIst().
+// "DD-MM-YYYY" or "D-M-YYYY" (Sheets drops the zeros) -> Date at local midnight, comparable with todayIst().
+// Returns null when the cell is empty or not a real date, so callers must skip the row instead of guessing.
 function parseSheetDate(value) {
-    const [day, month, year] = value.split("-").map(Number);
-    return new Date(year, month - 1, day);
+    const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(String(value ?? "").trim());
+    if (!match) return null;
+    const [day, month, year] = match.slice(1).map(Number);
+    const date = new Date(year, month - 1, day);
+    return date.getMonth() === month - 1 && date.getDate() === day ? date : null;
 }
 
 function todayIst() {
@@ -666,6 +752,7 @@ async function feesDeadlineData(req, res) {
         const deadlineUserData = data.filter((row) => {
             if (row.length === 0) return false;
             const endDate = parseSheetDate(row[6]);
+            if (!endDate) return false;
             const windowStart = addDays(endDate, -REMINDER_DAYS_BEFORE_EXPIRY);
             return windowStart.getTime() <= currentDate.getTime() && currentDate.getTime() <= endDate.getTime();
         });
@@ -679,7 +766,7 @@ async function feesDeadlineData(req, res) {
 }
 
 
-// Expired members still inside the 15-day grace period. Read-only; removal is done by purgeExpiredMembers.
+// Expired members still inside the grace period. Read-only; removal is done by purgeOldRows.
 async function feesSubscriptionEndData(req, res) {
     try {
         const data = await fetchData();
@@ -688,6 +775,7 @@ async function feesSubscriptionEndData(req, res) {
         const expiredUserData = data.filter((row) => {
             if (row.length === 0) return false;
             const endDate = parseSheetDate(row[6]);
+            if (!endDate) return false;
             const graceEnd = addDays(endDate, PURGE_GRACE_DAYS);
             return endDate.getTime() < currentDate.getTime() && currentDate.getTime() <= graceEnd.getTime();
         });
@@ -711,9 +799,13 @@ async function sendExpiryReminders() {
 
     for (let item = 0; item < data.length; item++) {
         const row = data[item];
-        if (row.length === 0) continue;
+        if (row.length === 0 || row[COL.PAID] !== "Yes") continue;
 
         const endDate = parseSheetDate(row[6]);
+        if (!endDate) {
+            console.error(`Sheet row ${item + 2} has an unreadable end date; no reminder sent`);
+            continue;
+        }
         const fiveDayDate = addDays(endDate, -REMINDER_DAYS_BEFORE_EXPIRY);
 
         let mailType;
@@ -750,8 +842,26 @@ async function sendExpiryReminders() {
 }
 
 
-// Clears rows (and deletes photos) for members expired more than 15 days ago.
-async function purgeExpiredMembers() {
+// Why this row should be removed today, or null to keep it. An unreadable date always keeps the row.
+function getPurgeReason(row, currentDate) {
+    if (row.length === 0) return null;
+
+    const isOlderThan = (value, days) => {
+        const date = parseSheetDate(value);
+        return date !== null && addDays(date, days).getTime() < currentDate.getTime();
+    };
+
+    if (row[COL.PAID] === "No" && isOlderThan(row[COL.START_DATE], UNPAID_KEEP_DAYS)) {
+        return `unpaid since ${row[COL.START_DATE]}`;
+    }
+    if (isOlderThan(row[COL.END_DATE], PURGE_GRACE_DAYS)) {
+        return `membership expired on ${row[COL.END_DATE]}`;
+    }
+    return null;
+}
+
+// Clears rows (and deletes photos) for unpaid applications and long-expired members.
+async function purgeOldRows() {
     const data = await fetchData();
     const sheets = await accessGoogleSheet();
     const auth = await getAuth();
@@ -760,19 +870,27 @@ async function purgeExpiredMembers() {
     const result = { removed: 0, failed: 0 };
 
     for (let item = 0; item < data.length; item++) {
-        const row = data[item];
-        if (row.length === 0) continue;
+        if (!getPurgeReason(data[item], currentDate)) continue;
 
-        const graceEnd = addDays(parseSheetDate(row[6]), PURGE_GRACE_DAYS);
-        if (graceEnd.getTime() >= currentDate.getTime()) continue;
+        const fileId = data[item][COL.FILE_ID];
+        const range = `UserData!A${item + 2}:${LAST_COLUMN}${item + 2}`;
 
         try {
-            await drive.files.delete({ fileId: row[4] });
-            await sheets.spreadsheets.values.clear({
-                spreadsheetId,
-                range: `UserData!A${item + 2}:Q${item + 2}`,
-            })
+            // An admin may have approved or replaced this row since the list was read
+            const latest = await sheets.spreadsheets.values.get({ spreadsheetId, range });
+            const row = latest.data.values?.[0] ?? [];
+            const reason = getPurgeReason(row, currentDate);
+            if (!reason || row[COL.FILE_ID] !== fileId) continue;
+
+            try {
+                await drive.files.delete({ fileId });
+            } catch (error) {
+                // Already gone from Drive is fine; anything else keeps the row so the next run retries
+                if (Number(error.code) !== 404) throw error;
+            }
+            await sheets.spreadsheets.values.clear({ spreadsheetId, range });
             result.removed++;
+            console.log(`Automatic cleanup: removed sheet row ${item + 2} (${row[COL.NAME]}), ${reason}`);
         } catch (error) {
             result.failed++;
             console.error(`Purge failed for sheet row ${item + 2}:`, error.message);
@@ -788,7 +906,7 @@ async function purgeExpiredMembers() {
 async function runDailyMaintenance(req, res) {
     try {
         const reminders = await sendExpiryReminders();
-        const purge = await purgeExpiredMembers();
+        const purge = await purgeOldRows();
         const hasFailures = reminders.failed > 0 || purge.failed > 0;
 
         return res.status(hasFailures ? 500 : 200).json({ success: !hasFailures, Data: { reminders, purge } })
@@ -804,56 +922,50 @@ async function runDailyMaintenance(req, res) {
 async function acceptFeesPayment(req, res) {
     try {
 
-        const { amount } = req.body;
         const userId = req.user.id;
         const fileId = req.params.id;
 
-        let data = await fetchData();
-        let adminData = await fetchAdminData();
-        let userName;
-        let firstName;
-        let fullInfo;
+        const adminData = await fetchAdminData();
+        const admin = adminData.find((row) => row[2] === userId);
+        const userName = admin?.[0];
 
-
-        //Validate the User
-        for (let i = 0; i < adminData.length; i++) {
-
-            // Admin Verification
-            if (adminData[i][2] === userId) {
-                userName = adminData[i][0]
-                break;
-            }
-        }
-
-        const sheets = await accessGoogleSheet();
-        let response;
-
-        for (let j = 0; j < data.length; j++) {
-
-            if (data[j][4] === fileId) {
-                firstName = data[j][0]
-                fullInfo = data[j]
-
-                response = await sheets.spreadsheets.values.update({
-                    spreadsheetId,
-                    range: `UserData!L${j + 2}`,
-                    valueInputOption: "USER_ENTERED",
-                    resource: { values: [["Yes", amount, userName]] }
-                })
-            }
-        }
-
-        if (!fullInfo) {
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, fileId);
+        if (rowIndex === -1) {
             return res.status(404).json({ success: false, Error: "Member not found!" })
         }
 
-        // Here get Full Name
-        let fullName = fullInfo[0].split(" ").map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(" ");
+        const fullInfo = data[rowIndex];
+        if (fullInfo[COL.PAID] === "Yes") {
+            return res.status(409).json({ success: false, Error: "This member is already approved." })
+        }
 
+        // Applications saved before the fee was stored at signup have no amount, so work it out from the address
+        const storedAmount = Number(fullInfo[COL.AMOUNT]);
+        const amount = [CAMPUS_FEE, NEARBY_FEE].includes(storedAmount) ? storedAmount : getMembershipFee(fullInfo[COL.ADDRESS]);
+        if (!amount) {
+            return res.status(422).json({ success: false, Error: "The fee for this member is unknown. Enter 3000 or 6000 in the Amount column of the sheet, then approve again." })
+        }
 
-        // Full Name and meta data send to the pdf method.
+        const paymentMethod = fullInfo[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE ? "UPI" : "Cash";
+        const sheetRow = rowIndex + 2;
+        const sheets = await accessGoogleSheet();
+        // One request for both ranges, so a member can never be half approved
+        const response = await sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            resource: {
+                valueInputOption: "USER_ENTERED",
+                data: [
+                    { range: `UserData!L${sheetRow}`, values: [["Yes", amount, userName]] },
+                    { range: `UserData!T${sheetRow}`, values: [[paymentMethod, formatSheetDate(getIstDateParts())]] },
+                ],
+            },
+        });
 
-        const pdfBuffer = await createPdf(fullName, fullInfo, amount, userName);
+        const firstName = fullInfo[COL.NAME];
+        const fullName = capitalizeFullName(fullInfo[COL.NAME]);
+
+        const pdfBuffer = await createPdf(fullName, fullInfo, amount, userName, paymentMethod);
 
         // Create attachments
         let attachments = [
@@ -936,7 +1048,7 @@ async function deletePendingUserData(req, res) {
                     await drive.files.delete({ fileId: fileId });
                     response = await sheets.spreadsheets.values.clear({
                         spreadsheetId,
-                        range: `UserData!A${j + 2}:Q${j + 2}`,
+                        range: `UserData!A${j + 2}:${LAST_COLUMN}${j + 2}`,
                     })
 
 
@@ -1050,6 +1162,9 @@ async function fetchHomeData(req, res) {
 
 
         for (let j = 0; j < data.length; j++) {
+            // The amount is stored at signup, so only approved rows are members
+            if (data[j][11] !== "Yes") continue;
+
             // Member type: Insider or Outsider
             if (data[j][12] === "3000" || data[j][12] === "2000") {
                 insiderMembers++;
@@ -1246,6 +1361,7 @@ async function countWebVisit(req, res) {
 
 module.exports = {
     createUser,
+    fetchPaymentDetails,
     loginAdmin,
     searchUser,
     fetchFeesPendingData,

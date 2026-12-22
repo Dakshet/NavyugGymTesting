@@ -1,6 +1,7 @@
 import './App.css';
 import Waiting from './Pages/Waiting';
 import Home from './Pages/Home';
+import Payment from './Pages/Payment';
 // import Maintenance from './Pages/Maintenance';
 import {
   BrowserRouter as Router,
@@ -40,6 +41,7 @@ function App() {
             {/* <Route path='/' element={<Maintenance />} /> */}
             <Route path='/' element={<Home />} />
             <Route path='/user/home' element={<Waiting />} />
+            <Route path='/payment/:token' element={<Payment />} />
             <Route path='/admin' element={<AdminLogin />} />
             <Route path='/admin/home' element={<AdminHome />} />
             <Route path='/admin/home/test' element={<AdminDashboardPage />} />

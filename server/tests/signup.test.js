@@ -1,6 +1,7 @@
 const request = require("supertest");
 const { store, resetFakes, sheetsApi, driveApi } = require("./helpers/fakes");
 const { buildApp, memberRow, freezeClock } = require("./helpers/testUtils");
+const { verifyPaymentToken } = require("../services/payment");
 
 const app = buildApp();
 const PHOTO = Buffer.from("fake-jpeg-bytes");
@@ -10,11 +11,12 @@ function submitSignup(fields = {}, { withPhoto = true } = {}) {
         fName: "Rahul Sharma",
         email: "  Rahul@Example.com ",
         mobileNo: "9000000001",
-        address: "Mumbai",
+        address: "Apna Boys Hostel",
         dOB: "01-01-2000",
         age: "26",
         bloodGroup: "O+",
         workoutTime: "Morning",
+        paymentMode: "Offline",
         ...fields,
     };
     let req = request(app).post("/user/signup");
@@ -41,7 +43,7 @@ describe("POST /user/signup", () => {
         expect(res.status).toBe(200);
         expect(res.body.success).toBe(true);
         expect(sheetsApi.spreadsheets.values.append).toHaveBeenCalledTimes(1);
-        expect(store.UserData[1]).toEqual(["rahul sharma", "rahul@example.com", "9000000001", "Mumbai", "new-photo-id", "10-11-2026", "10-11-2027", "01-01-2000", "26", "O+", "Morning", "No", "", "", "No", "No"]);
+        expect(store.UserData[1]).toEqual(["rahul sharma", "rahul@example.com", "9000000001", "Apna Boys Hostel", "new-photo-id", "10-11-2026", "10-11-2027", "01-01-2000", "26", "O+", "Morning", "No", 3000, "", "No", "No", "Offline", "", "", "", ""]);
     });
 
     test("uploads the photo to the configured Drive folder, named after the email", async () => {
@@ -65,46 +67,141 @@ describe("POST /user/signup", () => {
         expect(store.UserData[3][1]).toBe("b@example.com");
     });
 
-    test("re-registration overwrites the same row, resets payment and deletes the old photo", async () => {
-        resetFakes({
-            userRows: [
-                memberRow({ email: "other@example.com", fileId: "other" }),
-                memberRow({ email: "rahul@example.com", fileId: "old-photo", paid: "Yes", amount: "3000", acceptedBy: "Admin", fiveDay: "Yes", expiryDay: "Yes" }),
-            ],
-        });
+    const expectNothingSaved = () => {
+        expect(driveApi.files.create).not.toHaveBeenCalled();
+        expect(sheetsApi.spreadsheets.values.append).not.toHaveBeenCalled();
+        expect(sheetsApi.spreadsheets.values.update).not.toHaveBeenCalled();
+        expect(driveApi.files.delete).not.toHaveBeenCalled();
+    };
+
+    test("stores 6000 for a nearby area", async () => {
+        await submitSignup({ address: "Dongri, Mumbai" });
+
+        expect(store.UserData[1][12]).toBe(6000);
+    });
+
+    test("online signup returns a payment token for the saved row, offline does not", async () => {
+        const online = await submitSignup({ paymentMode: "Online" });
+        expect(online.body.Data.paymentMode).toBe("Online");
+        expect(verifyPaymentToken(online.body.Data.paymentToken)).toBe("new-photo-id");
+        expect(store.UserData[1][16]).toBe("Online");
+
+        const offline = await submitSignup({ email: "second@example.com" });
+        expect(offline.body.Data).toEqual({ paymentMode: "Offline" });
+    });
+
+    test("an unrecognised address is returned as an address error before anything is saved", async () => {
+        const res = await submitSignup({ address: "Thane" });
+
+        expect(res.status).toBe(400);
+        expect(res.body).toEqual({ success: false, Field: "address", Error: "Please enter your current address." });
+        expectNothingSaved();
+    });
+
+    test("an email already in the sheet is refused, ignoring case, and the member is untouched", async () => {
+        const existing = memberRow({ email: "Rahul@example.com", fileId: "old-photo", paid: "Yes", amount: "3000" });
+        resetFakes({ userRows: [existing] });
 
         const res = await submitSignup({ email: "RAHUL@example.com" });
 
-        expect(res.status).toBe(200);
-        expect(sheetsApi.spreadsheets.values.append).not.toHaveBeenCalled();
-        expect(sheetsApi.spreadsheets.values.update.mock.calls[0][0].range).toBe("UserData!A3");
-        const row = store.UserData[2];
-        expect(row[4]).toBe("new-photo-id");
-        expect(row.slice(11)).toEqual(["No", "", "", "No", "No"]);
-        expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "old-photo" });
-        expect(store.UserData[1][1]).toBe("other@example.com");
+        expect(res.status).toBe(409);
+        expect(res.body).toEqual({ success: false, Field: "email", Error: "already present" });
+        expect(store.UserData[1]).toEqual(existing);
+        expectNothingSaved();
     });
 
-    test("an old-photo delete failure does not fail the signup", async () => {
-        resetFakes({ userRows: [memberRow({ fileId: "old-photo" })] });
-        driveApi.files.delete.mockRejectedValue(new Error("drive down"));
+    describe("retrying an online signup whose first answer was lost", () => {
+        const pending = (overrides) => memberRow({ fileId: "first-photo", amount: "6000", mode: "Online", ...overrides });
+
+        test("returns a payment link for the saved application and saves nothing new", async () => {
+            const saved = pending();
+            resetFakes({ userRows: [saved] });
+
+            const res = await submitSignup({ paymentMode: "Online" });
+
+            expect(res.status).toBe(200);
+            expect(res.body.Data.paymentMode).toBe("Online");
+            expect(verifyPaymentToken(res.body.Data.paymentToken)).toBe("first-photo");
+            expect(store.UserData[1]).toEqual(saved);
+            expectNothingSaved();
+        });
+
+        test.each([
+            ["the mobile number differs", { mobile: "9111111111" }, {}],
+            ["the member is already approved", { paid: "Yes" }, {}],
+            ["the saved application is offline", { mode: "Offline" }, {}],
+            ["the retry chooses offline", {}, { paymentMode: "Offline" }],
+        ])("still answers already present when %s", async (_label, row, fields) => {
+            resetFakes({ userRows: [pending(row)] });
+
+            const res = await submitSignup({ paymentMode: "Online", ...fields });
+
+            expect(res.status).toBe(409);
+            expect(res.body).toEqual({ success: false, Field: "email", Error: "already present" });
+            expectNothingSaved();
+        });
+
+        test("two submits at once share one application and leave no extra photo", async () => {
+            driveApi.files.create.mockImplementation(async () => {
+                store.UserData.push(pending());
+                return { data: { id: "new-photo-id" } };
+            });
+
+            const res = await submitSignup({ paymentMode: "Online" });
+
+            expect(verifyPaymentToken(res.body.Data.paymentToken)).toBe("first-photo");
+            expect(store.UserData).toHaveLength(2);
+            expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "new-photo-id" });
+        });
+    });
+
+    test("a duplicate that lands during the photo upload is refused and its photo removed", async () => {
+        driveApi.files.create.mockImplementation(async () => {
+            store.UserData.push(memberRow({ email: "rahul@example.com", fileId: "first" }));
+            return { data: { id: "new-photo-id" } };
+        });
 
         const res = await submitSignup();
 
-        expect(res.status).toBe(200);
+        expect(res.status).toBe(409);
+        expect(sheetsApi.spreadsheets.values.append).not.toHaveBeenCalled();
+        expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "new-photo-id" });
     });
 
-    test("returns 500 and leaves the sheet and old photo untouched when the upload fails", async () => {
-        resetFakes({ userRows: [memberRow({ fileId: "old-photo" })] });
+    test.each([
+        ["email", { email: "" }],
+        ["email", { email: "not-an-email" }],
+        ["fName", { fName: "  " }],
+        ["mobileNo", { mobileNo: "123" }],
+        ["paymentMode", { paymentMode: "Card" }],
+    ])("rejects an invalid %s", async (field, fields) => {
+        const res = await submitSignup(fields);
+
+        expect(res.status).toBe(400);
+        expect(res.body.Field).toBe(field);
+        expectNothingSaved();
+    });
+
+    test("online signup is refused up front when the UPI ID is not configured", async () => {
+        const original = process.env.GYM_UPI_ID;
+        delete process.env.GYM_UPI_ID;
+        try {
+            const res = await submitSignup({ paymentMode: "Online" });
+
+            expect(res.status).toBe(500);
+            expectNothingSaved();
+        } finally {
+            process.env.GYM_UPI_ID = original;
+        }
+    });
+
+    test("returns 500 and writes nothing when the upload fails", async () => {
         driveApi.files.create.mockRejectedValue(new Error("upload failed"));
 
         const res = await submitSignup();
 
         expect(res.status).toBe(500);
-        expect(res.body.success).toBe(false);
-        expect(sheetsApi.spreadsheets.values.update).not.toHaveBeenCalled();
         expect(sheetsApi.spreadsheets.values.append).not.toHaveBeenCalled();
-        expect(driveApi.files.delete).not.toHaveBeenCalled();
     });
 
     test("removes the freshly uploaded photo when the sheet write fails", async () => {
@@ -116,13 +213,20 @@ describe("POST /user/signup", () => {
         expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "new-photo-id" });
     });
 
-    // Current behaviour: no input validation, so a missing photo surfaces as a generic 500 (CLAUDE.md §8.3 asks for 400).
-    test("a request without a photo is rejected with 500 and writes nothing", async () => {
+    test("a request without a photo is rejected and writes nothing", async () => {
         const res = await submitSignup({}, { withPhoto: false });
 
-        expect(res.status).toBe(500);
-        expect(sheetsApi.spreadsheets.values.append).not.toHaveBeenCalled();
-        expect(driveApi.files.create).not.toHaveBeenCalled();
+        expect(res.status).toBe(400);
+        expect(res.body.Field).toBe("uPhoto");
+        expectNothingSaved();
+    });
+
+    test("a photo that is not a JPEG is rejected with a JSON error", async () => {
+        const res = await submitSignup({}, { withPhoto: false }).attach("uPhoto", PHOTO, { filename: "a.png", contentType: "image/png" });
+
+        expect(res.status).toBe(400);
+        expect(res.body.Field).toBe("uPhoto");
+        expectNothingSaved();
     });
 
     test("uses the IST date even when UTC is still the previous day", async () => {
