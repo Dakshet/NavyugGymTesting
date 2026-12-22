@@ -68,13 +68,11 @@ const AdminPannelInner = ({ data, pendingData, setPendingData }) => {
                     <h5 onClick={() => setOpenAddPanelUserInfo(true)}>Name: {data[0].toUpperCase()}</h5>
                     <h6 onClick={() => setOpenAddPanelUserInfo(true)}>Phone no: +91 {data[2]}</h6>
                     <h6 onClick={() => setOpenAddPanelUserInfo(true)}>Address: {data[3].split(" ").slice(0, wordCount).join(" ") + "..."}</h6>
+                    <h6>Amount: {data[12] ? `₹${data[12]}` : "From address"}</h6>
+                    <h6>Payment: {data[16] || "Offline"}</h6>
 
                     <form action="" onSubmit={handleSubmitData}>
                         <div className='formInnerSelectBox'>
-                            <div>
-                                <h6>Amount: {data[12] ? `₹${data[12]}` : "From address"}</h6>
-                                <h6>Payment: {data[16] || "Offline"}</h6>
-                            </div>
                             <div>
                                 <label htmlFor="pStatus">Paid Status:</label>
                                 <select name="pStatus" id="pStatus" required value={pStatus} onChange={(e) => setPStatus(e.target.value)}>

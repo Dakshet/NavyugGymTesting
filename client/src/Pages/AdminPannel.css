@@ -93,8 +93,12 @@
 .adminPannelInnerBox form .addFormBtn {
     position: absolute;
     right: 30px;
-    bottom: 0px;
-    top: 65px;
+    /* Hangs from the card's bottom edge (20px card padding + 2px border), whatever the card's height */
+    top: calc(100% + 22px);
+}
+
+.adminPannelInnerBox form .addFormBtn button {
+    margin: 0px 10px;
 }
 
 .addFormBtn .adminPannelBtn {
@@ -120,17 +124,6 @@
 
 
 /* -------------- Media Queries */
-
-@media (max-width:1335px) {
-
-    .adminPannelInnerBox form .addFormBtn {
-        top: 55px;
-    }
-
-    .adminPannelInnerBox form .addFormBtn button {
-        margin: 20.5px 10px;
-    }
-}
 
 @media (max-width:1125px) {
     .adminPanel h1 {
@@ -217,7 +210,6 @@
 
 
     .adminPannelInnerBox form .addFormBtn {
-        top: 90px;
         right: 20px;
     }
 
