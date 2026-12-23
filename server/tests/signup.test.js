@@ -43,7 +43,7 @@ describe("POST /user/signup", () => {
         expect(res.status).toBe(200);
         expect(res.body.success).toBe(true);
         expect(sheetsApi.spreadsheets.values.append).toHaveBeenCalledTimes(1);
-        expect(store.UserData[1]).toEqual(["rahul sharma", "rahul@example.com", "9000000001", "Apna Boys Hostel", "new-photo-id", "10-11-2026", "10-11-2027", "01-01-2000", "26", "O+", "Morning", "No", 3000, "", "No", "No", "Offline", "", "", "", ""]);
+        expect(store.UserData[1]).toEqual(["rahul sharma", "rahul@example.com", "9000000001", "Apna Boys Hostel", "new-photo-id", "10-11-2026", "10-11-2027", "01-01-2000", "26", "O+", "Morning", "No", 3000, "", "No", "No", "Offline", "", ""]);
     });
 
     test("uploads the photo to the configured Drive folder, named after the email", async () => {

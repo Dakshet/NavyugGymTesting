@@ -24,7 +24,7 @@ const COL = {
     NAME: 0, EMAIL: 1, MOBILE: 2, ADDRESS: 3, FILE_ID: 4, START_DATE: 5, END_DATE: 6,
     PAID: 11, AMOUNT: 12, PAYMENT_MODE: 16,
 };
-const LAST_COLUMN = "U";
+const LAST_COLUMN = "S";
 const PAYMENT_MODE = { ONLINE: "Online", OFFLINE: "Offline" };
 
 
@@ -432,10 +432,10 @@ async function createUser(req, res) {
         });
 
         const sheets = await accessGoogleSheet();
-        // Columns A..U. R and S are unused; T (method) and U (payment date) are filled on approval.
+        // Columns A..S. R (payment method) and S (payment date) are filled on approval.
         const rowValues = [[
             fName.trim().toLowerCase(), email, mobileNo, address, newFileId, startDate, endDate, dOB, age, bloodGroup, workoutTime,
-            "No", getMembershipFee(address), "", "No", "No", paymentMode, "", "", "", "",
+            "No", getMembershipFee(address), "", "No", "No", paymentMode, "", "",
         ]];
 
         const emptyIndex = data.findIndex((row) => row.length === 0);
@@ -957,7 +957,7 @@ async function acceptFeesPayment(req, res) {
                 valueInputOption: "USER_ENTERED",
                 data: [
                     { range: `UserData!L${sheetRow}`, values: [["Yes", amount, userName]] },
-                    { range: `UserData!T${sheetRow}`, values: [[paymentMethod, formatSheetDate(getIstDateParts())]] },
+                    { range: `UserData!R${sheetRow}`, values: [[paymentMethod, formatSheetDate(getIstDateParts())]] },
                 ],
             },
         });

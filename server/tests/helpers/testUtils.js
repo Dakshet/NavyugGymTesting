@@ -26,7 +26,7 @@ function adminRow({ name = "Test Admin", mobile = ADMIN_MOBILE, password = ADMIN
     return row;
 }
 
-// UserData row with all 21 columns (A..U; R and S are unused). Override by column name.
+// UserData row with all 19 columns (A..S). Override by column name.
 function memberRow(overrides = {}) {
     const m = {
         name: "rahul sharma",
@@ -50,7 +50,7 @@ function memberRow(overrides = {}) {
         paidOn: "",
         ...overrides,
     };
-    return [m.name, m.email, m.mobile, m.address, m.fileId, m.start, m.end, m.dob, m.age, m.blood, m.workout, m.paid, m.amount, m.acceptedBy, m.fiveDay, m.expiryDay, m.mode, "", "", m.method, m.paidOn];
+    return [m.name, m.email, m.mobile, m.address, m.fileId, m.start, m.end, m.dob, m.age, m.blood, m.workout, m.paid, m.amount, m.acceptedBy, m.fiveDay, m.expiryDay, m.mode, m.method, m.paidOn];
 }
 
 // Only Date is faked: faking timers wholesale would stall supertest.

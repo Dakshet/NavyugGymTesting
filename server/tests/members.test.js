@@ -148,7 +148,7 @@ describe("PUT /user/admin/feesaccept/:id", () => {
         expect(res.status).toBe(200);
         expect(res.body).toEqual({ success: true, Data: "Successfully Add Member" });
         expect(store.UserData[2].slice(11, 14)).toEqual(["Yes", 6000, "Test Admin"]);
-        expect(store.UserData[2].slice(19)).toEqual(["UPI", "10-11-2026"]);
+        expect(store.UserData[2].slice(17)).toEqual(["UPI", "10-11-2026"]);
         expect(store.UserData[2].slice(5, 7)).toEqual(["01-11-2026", "01-11-2027"]);
         expect(store.UserData[1][11]).toBe("No");
 
@@ -166,7 +166,7 @@ describe("PUT /user/admin/feesaccept/:id", () => {
 
         await asAdmin(request(app).put("/user/admin/feesaccept/target"));
 
-        expect(store.UserData[1][19]).toBe("Cash");
+        expect(store.UserData[1][17]).toBe("Cash");
     });
 
     test("works out the fee from the address for applications saved before amounts were stored", async () => {
@@ -236,7 +236,7 @@ describe("DELETE /user/admin/deletedata/:id", () => {
 
         expect(res.status).toBe(200);
         expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "remove" });
-        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A3:U3");
+        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A3:S3");
         expect(store.UserData).toHaveLength(3);
         expect(store.UserData[2]).toEqual([]);
         expect(store.UserData[1][4]).toBe("keep");

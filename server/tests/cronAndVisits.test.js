@@ -148,7 +148,7 @@ describe("GET /user/cron/daily purge", () => {
         expect(res.body.Data.purge).toEqual({ removed: 1, failed: 0 });
         expect(driveApi.files.delete).toHaveBeenCalledTimes(1);
         expect(driveApi.files.delete).toHaveBeenCalledWith({ fileId: "expired" });
-        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A2:U2");
+        expect(sheetsApi.spreadsheets.values.clear.mock.calls[0][0].range).toBe("UserData!A2:S2");
         expect(store.UserData).toHaveLength(5);
         expect(store.UserData[1]).toEqual([]);
         expect(store.UserData[2][4]).toBe("grace-edge");
