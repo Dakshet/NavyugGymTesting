@@ -154,12 +154,12 @@ describe("GET /user/cron/daily purge", () => {
         expect(store.UserData[2][4]).toBe("grace-edge");
     });
 
-    test("removes unpaid applications submitted more than 2 days ago, and logs it", async () => {
+    test("removes unpaid applications submitted more than 7 days ago, and logs it", async () => {
         resetFakes({
             userRows: [
-                baseRow({ fileId: "unpaid-old", start: "7-11-2026" }),
-                baseRow({ fileId: "unpaid-edge", start: "08-11-2026" }),
-                memberRow({ fileId: "paid-old", start: "07-11-2026" }),
+                baseRow({ fileId: "unpaid-old", start: "2-11-2026" }),
+                baseRow({ fileId: "unpaid-edge", start: "03-11-2026" }),
+                memberRow({ fileId: "paid-old", start: "02-11-2026" }),
             ],
         });
 

@@ -68,6 +68,16 @@ describe("GET /user/payment/:token", () => {
         expect(sheetsApi.spreadsheets.values.get).not.toHaveBeenCalled();
     });
 
+    test("the link works for as long as an unpaid application is kept", async () => {
+        const token = createPaymentToken("file-1");
+
+        freezeClock("2026-11-17T23:00:00Z");
+        expect((await getPayment(token)).status).toBe(200);
+
+        freezeClock("2026-11-18T11:00:00Z");
+        expect((await getPayment(token)).status).toBe(401);
+    });
+
     test("a payment token cannot be used as an admin login", async () => {
         const res = await request(app).get("/user/admin/feespending").set("auth_token", createPaymentToken("file-1"));
 

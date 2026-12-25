@@ -1,8 +1,8 @@
 const jwt = require("jsonwebtoken");
 const QRCode = require("qrcode");
 
-// Unpaid applications are removed after 2 days, so the link never needs to live longer than this
-const PAYMENT_TOKEN_EXPIRATION = "3d";
+// Outlives the 7 days an unpaid application is kept (UNPAID_KEEP_DAYS in the controller); change them together
+const PAYMENT_TOKEN_EXPIRATION = "8d";
 const GYM_NAME = "Navyug Gym";
 
 function requireEnv(name) {

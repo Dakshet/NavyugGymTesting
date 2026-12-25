@@ -98,7 +98,6 @@ async function uploadToGoogleDrive(fileBuffer, mimeType, fileName) {
 }
 
 
-
 // Business dates are IST. Vercel runs in UTC, so read the date parts in Asia/Kolkata explicitly
 // instead of using the local getters on new Date().
 function getIstDateParts(date = new Date()) {
@@ -221,13 +220,6 @@ async function createPdf(fullName, fullInfo, amount, userName, paymentMethod) {
 }
 
 
-
-
-
-
-
-
-
 // Fetch All Data from sheet 1
 async function sendMails(email, subject, text, attachments) {
     try {
@@ -266,10 +258,6 @@ async function sendMails(email, subject, text, attachments) {
         throw error;
     }
 }
-
-
-
-
 
 
 // Fetch All Data from sheet 1
@@ -647,7 +635,7 @@ async function searchUser(req, res) {
 
 const REMINDER_DAYS_BEFORE_EXPIRY = 5;
 const PURGE_GRACE_DAYS = 5;
-const UNPAID_KEEP_DAYS = 2;
+const UNPAID_KEEP_DAYS = 7;
 const COL_FLAG_FIVE_DAY = "O";
 const COL_FLAG_EXPIRY_DAY = "P";
 
