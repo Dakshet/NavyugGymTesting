@@ -1,9 +1,10 @@
 import React, { useContext, useEffect } from 'react'
 import "./DeadlinePannelModal.css"
+import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import GymContext from '../context/Gym/GymContext';
 
 const DeadlinePannelModal = ({ data, dateDiff, openDeadlinePannelInfo, setOpenDeadlinePannelInfo }) => {
-
+    useLockBodyScroll(openDeadlinePannelInfo);
 
     const { imageBase64, fetchUserImage } = useContext(GymContext);
 

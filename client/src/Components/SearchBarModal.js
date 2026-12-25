@@ -1,8 +1,10 @@
 import React, { useContext, useEffect } from 'react'
 import "./SearchBarModal.css"
+import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import GymContext from '../context/Gym/GymContext';
 
 const SearchBarModal = ({ data, dateDiff, openSearchBarModal, setOpenSearchBarModal }) => {
+    useLockBodyScroll(openSearchBarModal);
 
     const { imageBase64, fetchUserImage } = useContext(GymContext);
 

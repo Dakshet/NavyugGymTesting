@@ -1,9 +1,10 @@
 import React, { useContext, useEffect } from 'react'
 import "./SubscriptionEndModal.css"
+import useLockBodyScroll from '../hooks/useLockBodyScroll';
 import GymContext from '../context/Gym/GymContext';
 
 const SubscriptionEndModal = ({ data, dateDiff, openSubscriptionEndPannelInfo, setOpenSubscriptionEndPannelInfo }) => {
-
+    useLockBodyScroll(openSubscriptionEndPannelInfo);
 
     const { imageBase64, fetchUserImage } = useContext(GymContext);
 

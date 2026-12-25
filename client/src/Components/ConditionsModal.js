@@ -1,7 +1,10 @@
 import React from 'react'
 import "./ConditionsModal.css"
+import useLockBodyScroll from '../hooks/useLockBodyScroll';
 
 const ConditionsModal = ({ conditionModal, setConditionModal }) => {
+    useLockBodyScroll(conditionModal);
+
     return (
         <div className={`${conditionModal ? "conditionModal" : "hideConditionModal"}`}>
             <div className='conditions'>

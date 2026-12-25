@@ -1,10 +1,11 @@
 import React, { useContext, useEffect } from 'react'
 import "./AdminPannelModal.css"
+import useLockBodyScroll from '../hooks/useLockBodyScroll';
 // import { useNavigate } from 'react-router-dom';
 import GymContext from '../context/Gym/GymContext';
 
 const AdminPannelModal = ({ data, openAddPanelUserInfo, setOpenAddPanelUserInfo }) => {
-
+    useLockBodyScroll(openAddPanelUserInfo);
 
     const { imageBase64, fetchUserImage } = useContext(GymContext);
 
@@ -46,8 +47,9 @@ const AdminPannelModal = ({ data, openAddPanelUserInfo, setOpenAddPanelUserInfo 
                     </div>
                     <div className="combinationData">
                         <h6>Fess Paid: {data[11]}</h6>
-                        <h6>Payment: {data[16] || "Offline"}</h6>
+                        <h6>Amount: {data[12] ? `₹${data[12]}` : "From address"}</h6>
                     </div>
+                    <h6>Payment: {data[16] || "Offline"}</h6>
                 </div>
             </div>
         </div >

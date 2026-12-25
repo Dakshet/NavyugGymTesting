@@ -9,11 +9,12 @@ const fetchFeesPendingData = jest.fn();
 const setPendingData = jest.fn();
 const aceeptMemberRequest = jest.fn();
 const deleteMemberRequest = jest.fn();
+const fetchUserImage = jest.fn();
 
 const row = (id, name) => [name, `${name}@example.com`, '9000000001', 'Byculla Mumbai Maharashtra India', id, '05-11-2026', '05-11-2027', '2000-01-01', '26', 'O+', 'Morning', 'No', '6000', '', 'No', 'No', 'Online'];
 
 const renderPanel = (pendingData) => render(
-    <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, aceeptMemberRequest, deleteMemberRequest }}>
+    <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, aceeptMemberRequest, deleteMemberRequest, fetchUserImage }}>
         <MemoryRouter initialEntries={['/admin/add/panel']}>
             <Routes>
                 <Route path="/admin/add/panel" element={<AdminPannel />} />
@@ -24,7 +25,7 @@ const renderPanel = (pendingData) => render(
 );
 
 beforeEach(() => {
-    [fetchFeesPendingData, setPendingData, aceeptMemberRequest, deleteMemberRequest].forEach((fn) => fn.mockReset());
+    [fetchFeesPendingData, setPendingData, aceeptMemberRequest, deleteMemberRequest, fetchUserImage].forEach((fn) => fn.mockReset());
     localStorage.setItem('gymdata', 'token-123');
 });
 
@@ -73,10 +74,25 @@ test('lists every pending application with its count', () => {
 test('shows the stored fee and payment mode instead of asking for an amount', () => {
     renderPanel([row('file-a', 'rahul')]);
 
-    expect(screen.getByText('Amount: ₹6000')).toBeInTheDocument();
     // On the card and in the details popup
+    expect(screen.getAllByText('Amount: ₹6000')).toHaveLength(2);
     expect(screen.getAllByText('Payment: Online')).toHaveLength(2);
     expect(screen.queryByLabelText('Amount')).not.toBeInTheDocument();
+});
+
+test.each([
+    ['6000', 'Amount: ₹6000'],
+    ['', 'Amount: From address'],
+])('opening a card with stored fee "%s" shows the amount in the popup too', (storedAmount, expected) => {
+    const application = row('file-a', 'rahul');
+    application[12] = storedAmount;
+    renderPanel([application]);
+
+    userEvent.click(screen.getByText('Name: RAHUL'));
+
+    expect(fetchUserImage).toHaveBeenCalledWith('file-a');
+    // Once on the card and once in the popup
+    expect(screen.getAllByText(expected)).toHaveLength(2);
 });
 
 test('approving sends only the member id, and only once while the request is running', async () => {
