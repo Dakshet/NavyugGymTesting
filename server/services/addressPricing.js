@@ -16,6 +16,7 @@ const CAMPUS_BUILDINGS = [
     /\bcement cha/, /\bb[a-z]*ramji cha/, /\bbaithi cha/, /\bjj ?(hospital )?(campus|compo?und)\b/,
 ];
 
+// These win over a general mention of the hospital, so "JJ Hospital, Dongri" is not charged as campus
 const NEARBY_AREAS = [
     /\bdongri\b/, /\bnoor ?ba[ug]g?h?\b/, /\bnagpada\b/, /\bum[ae]r ?khadi\b/, /\bgirga(on|um)\b/,
     /\bsandhurst\b/, /\bchinch ?bund[ae]r\b/, /\bseva nik/, /\bramchandra bhatt\b/,
@@ -39,7 +40,7 @@ function normalizeAddress(address) {
         .replace(CAMPUS_LANDMARK, " ");
 }
 
-// Returns the fee in rupees, or null when the address is not one we recognise.
+// Returns the fee in rupees. Only the JJ campus gets the lower fee; every other address pays the full one.
 function getMembershipFee(address) {
     const text = normalizeAddress(address);
     const matches = (patterns) => patterns.some((pattern) => pattern.test(text));
@@ -47,7 +48,7 @@ function getMembershipFee(address) {
     if (matches(CAMPUS_BUILDINGS)) return CAMPUS_FEE;
     if (matches(NEARBY_AREAS)) return NEARBY_FEE;
     if (matches(CAMPUS_GENERAL)) return CAMPUS_FEE;
-    return null;
+    return NEARBY_FEE;
 }
 
 module.exports = { getMembershipFee, CAMPUS_FEE, NEARBY_FEE };

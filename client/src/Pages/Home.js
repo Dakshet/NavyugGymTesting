@@ -201,13 +201,13 @@ const Home = () => {
                                 <label htmlFor="fName">Full Name</label>
                                 <input type="text" name='fName' id='fName' value={fName} onChange={(e) => setFName(e.target.value)} required />
                                 <label htmlFor="email">Email</label>
-                                {formError?.field === "email" && <p className='formError' role="alert">{formError.message}</p>}
                                 <input type="email" name='email' id='email' ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} placeholder='Enter your correct Email Id' required />
+                                {formError?.field === "email" && <p className='formError' role="alert">{formError.message}</p>}
                                 <label htmlFor="mobileNo">Mobile Number</label>
                                 <input type="tel" name='mobileNo' id='mobileNo' value={mobileNo} onChange={handleMobileNoChange} placeholder="No spaces or +91" required minLength={10} />
                                 <label htmlFor="address">Address</label>
-                                {formError?.field === "address" && <p className='formError' role="alert">{formError.message}</p>}
                                 <textarea name="address" id="address" rows="4" ref={addressRef} value={address} onChange={(e) => setAddress(e.target.value)} required ></textarea>
+                                {formError?.field === "address" && <p className='formError' role="alert">{formError.message}</p>}
                                 <div className='adjustWidth'>
                                     <div>
                                         <label htmlFor="dOB">Date Of Birth</label>

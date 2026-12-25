@@ -337,7 +337,7 @@ function findRowByFileId(data, fileId) {
 
 // Returns { Field, Error } for the first problem, or null. The address goes first because it decides the fee.
 function findSignupError({ fName, mobileNo, address, paymentMode }, email, file) {
-    if (getMembershipFee(address) === null) {
+    if (!String(address ?? "").trim()) {
         return { Field: "address", Error: "Please enter your current address." };
     }
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -358,19 +358,27 @@ function findSignupError({ fName, mobileNo, address, paymentMode }, email, file)
     return null;
 }
 
+// Ignores case, spacing and punctuation, so retyping the same address still counts as the same
+function isSameAddress(first, second) {
+    const simplify = (address) => String(address ?? "").toLowerCase().replace(/[\s\p{P}]+/gu, " ").trim();
+    return simplify(first) === simplify(second);
+}
+
 // Answers a signup whose email is already in the sheet. Normally that is refused, but a member whose
 // connection dropped after an online signup was saved gets their payment link again instead of being stuck.
-// Email and mobile must both match, so knowing someone's email alone reveals nothing more.
-function respondToExistingEmail(res, row, { mobileNo, paymentMode }) {
+// Email and mobile must both match, so knowing someone's email alone reveals nothing more. The address must
+// match too: it decides the fee, and the saved application keeps the fee of its own address.
+function respondToExistingEmail(res, row, { mobileNo, address, paymentMode }) {
     const isRetry = row[COL.PAID] === "No"
         && row[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE
         && paymentMode === PAYMENT_MODE.ONLINE
-        && String(row[COL.MOBILE]) === mobileNo;
+        && String(row[COL.MOBILE]) === mobileNo
+        && isSameAddress(row[COL.ADDRESS], address);
 
     if (isRetry) {
         return res.status(200).json({ success: true, Data: { paymentMode, paymentToken: createPaymentToken(row[COL.FILE_ID]) } })
     }
-    return res.status(409).json({ success: false, Field: "email", Error: "already present" })
+    return res.status(409).json({ success: false, Field: "email", Error: "This email is already registered. Please contact the gym to change your details." })
 }
 
 // Create New Gym Member
@@ -931,9 +939,6 @@ async function acceptFeesPayment(req, res) {
         // Applications saved before the fee was stored at signup have no amount, so work it out from the address
         const storedAmount = Number(fullInfo[COL.AMOUNT]);
         const amount = [CAMPUS_FEE, NEARBY_FEE].includes(storedAmount) ? storedAmount : getMembershipFee(fullInfo[COL.ADDRESS]);
-        if (!amount) {
-            return res.status(422).json({ success: false, Error: "The fee for this member is unknown. Enter 3000 or 6000 in the Amount column of the sheet, then approve again." })
-        }
 
         const paymentMethod = fullInfo[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE ? "UPI" : "Cash";
         const sheetRow = rowIndex + 2;

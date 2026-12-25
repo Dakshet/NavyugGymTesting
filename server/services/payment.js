@@ -46,7 +46,7 @@ function buildUpiLink(amount, memberName) {
 }
 
 function buildWhatsappLink(amount, memberName) {
-    const text = `Hello, I am ${memberName}. I have paid Rs ${amount} for my ${GYM_NAME} membership. I am attaching the payment screenshot.`;
+    const text = `Hello, I am ${memberName}. I have paid Rs ${amount} for my ${GYM_NAME} membership. I am attaching the payment screenshot. Please check it and confirm my membership. Thank you.`;
     return `https://wa.me/${requireEnv("GYM_WHATSAPP_NUMBER")}?text=${encodeURIComponent(text)}`;
 }
 

@@ -169,23 +169,16 @@ describe("PUT /user/admin/feesaccept/:id", () => {
         expect(store.UserData[1][17]).toBe("Cash");
     });
 
-    test("works out the fee from the address for applications saved before amounts were stored", async () => {
-        resetFakes({ userRows: [memberRow({ fileId: "target", amount: "", address: "Dongri, Mumbai" })], adminRows: [adminRow()] });
+    test.each([
+        ["Apna Boys Hostel", 3000],
+        ["Thane", 6000],
+    ])("works out the fee from the address for applications saved before amounts were stored: %s", async (address, fee) => {
+        resetFakes({ userRows: [memberRow({ fileId: "target", amount: "", address })], adminRows: [adminRow()] });
 
         const res = await asAdmin(request(app).put("/user/admin/feesaccept/target"));
 
         expect(res.status).toBe(200);
-        expect(store.UserData[1][12]).toBe(6000);
-    });
-
-    test("refuses to approve when no amount can be determined", async () => {
-        resetFakes({ userRows: [memberRow({ fileId: "target", amount: "", address: "Thane" })], adminRows: [adminRow()] });
-
-        const res = await asAdmin(request(app).put("/user/admin/feesaccept/target"));
-
-        expect(res.status).toBe(422);
-        expect(store.UserData[1][11]).toBe("No");
-        expect(sendMail).not.toHaveBeenCalled();
+        expect(store.UserData[1][12]).toBe(fee);
     });
 
     test("does not approve or email the same member twice", async () => {

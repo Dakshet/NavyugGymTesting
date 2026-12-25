@@ -32,7 +32,9 @@ describe("GET /user/payment/:token", () => {
 
         const whatsapp = new URL(Data.whatsappLink);
         expect(whatsapp.origin + whatsapp.pathname).toBe("https://wa.me/919000000000");
-        expect(whatsapp.searchParams.get("text")).toContain("Rahul Sharma");
+        expect(whatsapp.searchParams.get("text")).toBe(
+            "Hello, I am Rahul Sharma. I have paid Rs 6000 for my Navyug Gym membership. I am attaching the payment screenshot. Please check it and confirm my membership. Thank you."
+        );
     });
 
     test("does not expose the member's contact details", async () => {

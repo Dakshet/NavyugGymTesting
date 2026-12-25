@@ -4,6 +4,7 @@ const { buildApp, memberRow, freezeClock } = require("./helpers/testUtils");
 const { verifyPaymentToken } = require("../services/payment");
 
 const app = buildApp();
+const EMAIL_TAKEN = { success: false, Field: "email", Error: "This email is already registered. Please contact the gym to change your details." };
 const PHOTO = Buffer.from("fake-jpeg-bytes");
 
 function submitSignup(fields = {}, { withPhoto = true } = {}) {
@@ -74,9 +75,10 @@ describe("POST /user/signup", () => {
         expect(driveApi.files.delete).not.toHaveBeenCalled();
     };
 
-    test("stores 6000 for a nearby area", async () => {
-        await submitSignup({ address: "Dongri, Mumbai" });
+    test.each(["Dongri, Mumbai", "Dadar West, Mumbai"])("accepts an address outside the campus and stores 6000: %s", async (address) => {
+        const res = await submitSignup({ address });
 
+        expect(res.status).toBe(200);
         expect(store.UserData[1][12]).toBe(6000);
     });
 
@@ -90,8 +92,8 @@ describe("POST /user/signup", () => {
         expect(offline.body.Data).toEqual({ paymentMode: "Offline" });
     });
 
-    test("an unrecognised address is returned as an address error before anything is saved", async () => {
-        const res = await submitSignup({ address: "Thane" });
+    test.each(["", "   "])("an empty address (\"%s\") is returned as an address error before anything is saved", async (address) => {
+        const res = await submitSignup({ address });
 
         expect(res.status).toBe(400);
         expect(res.body).toEqual({ success: false, Field: "address", Error: "Please enter your current address." });
@@ -105,13 +107,13 @@ describe("POST /user/signup", () => {
         const res = await submitSignup({ email: "RAHUL@example.com" });
 
         expect(res.status).toBe(409);
-        expect(res.body).toEqual({ success: false, Field: "email", Error: "already present" });
+        expect(res.body).toEqual(EMAIL_TAKEN);
         expect(store.UserData[1]).toEqual(existing);
         expectNothingSaved();
     });
 
     describe("retrying an online signup whose first answer was lost", () => {
-        const pending = (overrides) => memberRow({ fileId: "first-photo", amount: "6000", mode: "Online", ...overrides });
+        const pending = (overrides) => memberRow({ fileId: "first-photo", address: "Apna Boys Hostel", amount: "3000", mode: "Online", ...overrides });
 
         test("returns a payment link for the saved application and saves nothing new", async () => {
             const saved = pending();
@@ -126,18 +128,28 @@ describe("POST /user/signup", () => {
             expectNothingSaved();
         });
 
+        test("still counts as the same address when only case, spacing or punctuation differ", async () => {
+            resetFakes({ userRows: [pending()] });
+
+            const res = await submitSignup({ paymentMode: "Online", address: " apna boys  hostel. " });
+
+            expect(res.status).toBe(200);
+            expect(verifyPaymentToken(res.body.Data.paymentToken)).toBe("first-photo");
+        });
+
         test.each([
+            ["the address differs", {}, { address: "Nallasopara West, Mumbai" }],
             ["the mobile number differs", { mobile: "9111111111" }, {}],
             ["the member is already approved", { paid: "Yes" }, {}],
             ["the saved application is offline", { mode: "Offline" }, {}],
             ["the retry chooses offline", {}, { paymentMode: "Offline" }],
-        ])("still answers already present when %s", async (_label, row, fields) => {
+        ])("says the email is already registered when %s", async (_label, row, fields) => {
             resetFakes({ userRows: [pending(row)] });
 
             const res = await submitSignup({ paymentMode: "Online", ...fields });
 
             expect(res.status).toBe(409);
-            expect(res.body).toEqual({ success: false, Field: "email", Error: "already present" });
+            expect(res.body).toEqual(EMAIL_TAKEN);
             expectNothingSaved();
         });
 

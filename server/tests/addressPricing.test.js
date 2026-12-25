@@ -45,15 +45,14 @@ describe("getMembershipFee", () => {
     });
 
     test.each([
+        "Dadar West, Mumbai",
         "Thane",
         "Mumbai, Maharashtra 400008",
         "Room no.12",
         "India",
         "Near JJ Hospital",
         "Near Ahilyadevi Holkar Chowk, Nashik",
-        "",
-        undefined,
-    ])("returns null when the address is not recognised: %s", (address) => {
-        expect(getMembershipFee(address)).toBeNull();
+    ])("charges 6000 everywhere else: %s", (address) => {
+        expect(getMembershipFee(address)).toBe(6000);
     });
 });

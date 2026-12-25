@@ -151,6 +151,11 @@ describe('signup form', () => {
         expect(photoInput()).not.toBeRequired();
     };
 
+    const expectErrorBelow = (label) => {
+        const position = screen.getByLabelText(label).compareDocumentPosition(screen.getByRole('alert'));
+        expect(position & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    };
+
     test('an address error empties and focuses only the address box', async () => {
         respondWith({ success: false, Field: 'address', Error: 'Please enter your current address.' });
         renderHome();
@@ -159,6 +164,7 @@ describe('signup form', () => {
         submit();
 
         expect(await screen.findByRole('alert')).toHaveTextContent('Please enter your current address.');
+        expectErrorBelow('Address');
         expect(screen.getByLabelText('Address')).toHaveValue('');
         await waitFor(() => expect(screen.getByLabelText('Address')).toHaveFocus());
         expect(screen.getByLabelText('Email')).toHaveValue('rahul@example.com');
@@ -166,13 +172,14 @@ describe('signup form', () => {
     });
 
     test('an existing email is reported at the email box and keeps what was typed', async () => {
-        respondWith({ success: false, Field: 'email', Error: 'already present' });
+        respondWith({ success: false, Field: 'email', Error: 'This email is already registered.' });
         renderHome();
 
         fillValidForm();
         submit();
 
-        expect(await screen.findByRole('alert')).toHaveTextContent('already present');
+        expect(await screen.findByRole('alert')).toHaveTextContent('This email is already registered.');
+        expectErrorBelow('Email');
         await waitFor(() => expect(screen.getByLabelText('Email')).toHaveFocus());
         expect(screen.getByLabelText('Email')).toHaveValue('rahul@example.com');
         expect(screen.getByLabelText('Address')).toHaveValue('Mumbai');
