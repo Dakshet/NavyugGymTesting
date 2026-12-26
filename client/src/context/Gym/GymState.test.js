@@ -298,3 +298,90 @@ describe('countWebVisit', () => {
         await expect(act(async () => { await ctx.countWebVisit(); })).resolves.not.toThrow();
     });
 });
+
+describe('renewals', () => {
+    const row = (id, end) => ['rahul', 'a@b.c', '900', 'addr', id, '30-12-2025', end];
+    const lastCall = () => global.fetch.mock.calls[global.fetch.mock.calls.length - 1];
+
+    test.each([
+        ['fetchRenewal', ['m1'], 'GET', undefined],
+        ['renewMember', ['m1', 'UPI', '30-12-2026'], 'PUT', { paymentMethod: 'UPI', endDate: '30-12-2026' }],
+        ['cancelRenewalRequest', ['m1'], 'DELETE', undefined],
+    ])('%s calls the renewal endpoint with the token and returns the data', async (action, args, method, body) => {
+        global.fetch.mockReturnValue(reply({ success: true, Data: { newEnd: '30-12-2027' } }));
+        renderState();
+
+        const result = await ctx[action](...args);
+
+        expect(result).toEqual({ data: { newEnd: '30-12-2027' } });
+        const [url, options] = lastCall();
+        expect(url).toBe(`${HOST}/user/admin/renewal/m1`);
+        expect(options.method).toBe(method);
+        expect(options.headers.auth_token).toBe('token-123');
+        expect(options.body && JSON.parse(options.body)).toEqual(body);
+    });
+
+    test('returns the server message for a refused renewal', async () => {
+        global.fetch.mockReturnValue(reply({ success: false, Error: 'This member is already renewed till 30-12-2027.' }, { ok: false, status: 409 }));
+        renderState();
+
+        expect(await ctx.renewMember('m1', 'UPI', '30-12-2026')).toEqual({ error: 'This member is already renewed till 30-12-2027.' });
+        expect(localStorage.getItem('gymdata')).toBe('token-123');
+    });
+
+    test('an expired login clears the token', async () => {
+        global.fetch.mockReturnValue(reply({ success: false, Error: 'Invalid or expired token!' }, { ok: false, status: 400 }));
+        renderState();
+
+        expect(await ctx.fetchRenewal('m1')).toMatchObject({ isExpired: true });
+        expect(localStorage.getItem('gymdata')).toBeNull();
+    });
+
+    test('a network failure becomes a message', async () => {
+        global.fetch.mockRejectedValue(new TypeError('Failed to fetch'));
+        renderState();
+
+        expect(await ctx.fetchRenewal('m1')).toEqual({ error: 'Network error, please try again.' });
+    });
+
+    const fillLists = () => act(() => {
+        ctx.setPendingData([row('m1', '30-12-2026'), row('m2', '30-12-2026')]);
+        ctx.setMembershipData([row('m1', '30-12-2026')]);
+        ctx.setSubscriptionEnd(1);
+        ctx.setSearchUser([row('m1', '30-12-2026')]);
+        ctx.setMonthwiseData([row('m2', '30-12-2026'), row('m1', '30-12-2026')]);
+    });
+
+    test('a finished renewal leaves the waiting and ending lists and updates the others', () => {
+        renderState();
+        fillLists();
+
+        act(() => ctx.applyRenewal('m1', row('m1', '30-12-2027')));
+
+        expect(shown('pending')).toEqual([row('m2', '30-12-2026')]);
+        expect(shown('membership')).toBe(1);
+        expect(shown('subscription')).toBe(1);
+        expect(shown('search')).toEqual([row('m1', '30-12-2027')]);
+        expect(shown('monthwise')).toEqual([row('m2', '30-12-2026'), row('m1', '30-12-2027')]);
+    });
+
+    test('a removed request leaves only the waiting list', () => {
+        renderState();
+        fillLists();
+
+        act(() => ctx.applyRenewal('m1', null));
+
+        expect(shown('pending')).toEqual([row('m2', '30-12-2026')]);
+        expect(shown('membership')).toEqual([row('m1', '30-12-2026')]);
+        expect(shown('search')).toEqual([row('m1', '30-12-2026')]);
+    });
+
+    test('a list that is still loading stays loading', () => {
+        renderState();
+
+        act(() => ctx.applyRenewal('m1', row('m1', '30-12-2027')));
+
+        expect(shown('pending')).toEqual([]);
+        expect(shown('membership')).toEqual([]);
+    });
+});

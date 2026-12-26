@@ -85,8 +85,8 @@ const MembersData = () => {
                 </div >
                 {/* <hr /> */}
                 {monthwiseData === 1 ? (<p className='emptyParaMsg'>No Data to Display.</p>) : <div className="monthwisePannelBox">
-                    {monthwiseData.map((data, index) => {
-                        return <DeadlinePannelInner key={index} data={data} />
+                    {monthwiseData.map((data) => {
+                        return <DeadlinePannelInner key={data[4]} data={data} />
                     })}
 
                 </div>}

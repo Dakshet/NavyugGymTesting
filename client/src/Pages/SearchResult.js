@@ -58,8 +58,8 @@ const SearchResult = () => {
             <h1>Your Search Users</h1>
             <hr />
             {searchUser === 1 ? (<p className='emptyParaMsg'>User not found in our records.</p>) : <div className="searchResultBox">
-                {searchUser.map((data, index) => {
-                    return <SearchResultInner key={index} data={data} />
+                {searchUser.map((data) => {
+                    return <SearchResultInner key={data[4]} data={data} />
                 })}
             </div>}
         </div>

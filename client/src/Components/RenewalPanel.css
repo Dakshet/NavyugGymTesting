@@ -1,0 +1,26 @@
+.renewalPanel {
+    margin-top: 14px;
+    padding: 14px 0 10px;
+    border-top: 2px solid red;
+    font-size: 16px;
+    line-height: 1.5;
+}
+
+.renewalPanel h3 {
+    margin: 0 0 6px;
+    font-size: 18px;
+}
+
+.renewalPanel p {
+    margin: 0 0 6px;
+}
+
+/* The popups style every image as the member's round photo */
+.renewalPanel img.renewalQr {
+    display: block;
+    width: 220px;
+    height: 220px;
+    margin: 12px auto 0;
+    border: none;
+    border-radius: 0;
+}

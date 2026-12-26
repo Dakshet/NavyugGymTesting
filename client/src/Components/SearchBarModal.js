@@ -1,9 +1,10 @@
 import React, { useContext, useEffect } from 'react'
 import "./SearchBarModal.css"
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
+import RenewalPanel from './RenewalPanel';
 import GymContext from '../context/Gym/GymContext';
 
-const SearchBarModal = ({ data, dateDiff, openSearchBarModal, setOpenSearchBarModal }) => {
+const SearchBarModal = ({ data, dateDiff, expires, openSearchBarModal, setOpenSearchBarModal }) => {
     useLockBodyScroll(openSearchBarModal);
 
     const { imageBase64, fetchUserImage } = useContext(GymContext);
@@ -37,7 +38,8 @@ const SearchBarModal = ({ data, dateDiff, openSearchBarModal, setOpenSearchBarMo
                     <h6>Address: {data[3]}</h6>
                     <h6>Start Subscription: {data[5]}</h6>
                     <h6>End Subscription: {data[6]}</h6>
-                    {dateDiff === 0 ? (<h6>Expires in: <span>Today is the last day.</span></h6>) : (<h6>Expires in: <span>{dateDiff} Day Left</span></h6>)}
+                    {expires === 1 && <h6>Expires in: <span>Fees are {dateDiff} days late.</span></h6>}
+                    {expires !== 1 && (dateDiff === 0 ? (<h6>Expires in: <span>Today is the last day.</span></h6>) : (<h6>Expires in: <span>{dateDiff} Day Left</span></h6>))}
                     <div className="combinationData">
                         <h6>Date Of Birth: {data[7]}</h6>
                         <h6>Age: {data[8]}</h6>
@@ -51,6 +53,7 @@ const SearchBarModal = ({ data, dateDiff, openSearchBarModal, setOpenSearchBarMo
                         <h6>Amount: {data[12]}</h6>
                     </div>
                     <h6>Fee Receiver: {data[13]}</h6>
+                    {openSearchBarModal && data[11] === "Yes" && <RenewalPanel memberId={data[4]} onClose={() => setOpenSearchBarModal(false)} />}
                 </div>
             </div>
         </div>

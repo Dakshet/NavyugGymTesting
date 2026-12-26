@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useContext, useRef, useState } from 'rea
 import { useNavigate } from 'react-router-dom';
 import "./Home.css"
 import ConditionsModal from '../Components/ConditionsModal';
+import RenewalModal from '../Components/RenewalModal';
 import GymContext from '../context/Gym/GymContext';
 
 // Generous, because the photo upload can be slow on mobile data
@@ -29,10 +30,14 @@ const Home = () => {
     const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [loading, setLoading] = useState(false);
     const [formError, setFormError] = useState(null);   // { field, message }
+    const [renewal, setRenewal] = useState(null);       // what the server knows about a returning member
+    const [renewalError, setRenewalError] = useState("");
+    const [askingRenewal, setAskingRenewal] = useState(false);
 
     const imageUploadRef = useRef(null);
     const addressRef = useRef(null);
     const emailRef = useRef(null);
+    const lastCheckedRef = useRef("");
 
     const handleUploadImage = () => {
         imageUploadRef.current.click();
@@ -86,6 +91,73 @@ const Home = () => {
 
 
 
+    const showRenewal = (details) => {
+        setRenewalError("");
+        setRenewal(details);
+    }
+
+
+    // A returning member should not have to fill the whole form, so look them up once both boxes are
+    // filled. If this fails, the same popup still opens after Submit.
+    const checkReturningMember = useCallback(async () => {
+        const isComplete = emailRef.current.checkValidity() && email !== "" && /^\d{10}$/.test(mobileNo);
+        const typed = `${email}|${mobileNo}`;
+        if (!isComplete || lastCheckedRef.current === typed) return;
+        lastCheckedRef.current = typed;
+
+        try {
+            const response = await fetch(`${host}/user/renewal/check`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ email, mobileNo })
+            })
+
+            const json = await response.json();
+
+            // Ignore an answer about details that have been changed since
+            if (json.Data?.renewal && lastCheckedRef.current === typed) {
+                showRenewal(json.Data.renewal);
+            }
+
+        } catch (error) {
+            console.error("Error checking for a renewal:", error);
+        }
+    }, [email, mobileNo, host]);
+
+
+    const handleRenewalChoice = useCallback(async (chosenMode) => {
+        setAskingRenewal(true);
+        setRenewalError("");
+
+        try {
+            const response = await fetch(`${host}/user/renewal/request`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ token: renewal.token, paymentMode: chosenMode })
+            })
+
+            const json = await response.json();
+
+            if (json.success) {
+                navigate(json.Data.paymentMode === "Online" ? `/payment/${json.Data.paymentToken}` : "/user/home");
+                return;
+            }
+            setRenewalError(json.Error);
+
+        } catch (error) {
+            console.error("Error asking for the renewal:", error);
+            setRenewalError(NETWORK_ERROR);
+        }
+
+        setAskingRenewal(false);
+    }, [host, navigate, renewal]);
+
+
+
     const handleSubmitForm = useCallback(async (e) => {
         e.preventDefault();
 
@@ -125,10 +197,15 @@ const Home = () => {
                 return;
             }
 
-            if (json.Field === "address") {
-                setAddress("");
+            if (json.Renewal) {
+                showRenewal(json.Renewal);
             }
-            setFormError({ field: json.Field, message: json.Error });
+            else {
+                if (json.Field === "address") {
+                    setAddress("");
+                }
+                setFormError({ field: json.Field, message: json.Error });
+            }
 
         } catch (error) {
             // Covers a lost connection, the timeout above and an unreadable response
@@ -201,11 +278,11 @@ const Home = () => {
                                 <label htmlFor="fName">Full Name</label>
                                 <input type="text" name='fName' id='fName' value={fName} onChange={(e) => setFName(e.target.value)} required />
                                 <label htmlFor="email">Email</label>
-                                <input type="email" name='email' id='email' ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} placeholder='Enter your correct Email Id' required />
+                                <input type="email" name='email' id='email' ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} onBlur={checkReturningMember} placeholder='Enter your correct Email Id' required />
                                 {formError?.field === "email" && <p className='formError' role="alert">{formError.message}</p>}
                                 <label htmlFor="mobileNo">Mobile Number</label>
-                                <input type="tel" name='mobileNo' id='mobileNo' value={mobileNo} onChange={handleMobileNoChange} placeholder="No spaces or +91" required minLength={10} />
-                                <label htmlFor="address">Address</label>
+                                <input type="tel" name='mobileNo' id='mobileNo' value={mobileNo} onChange={handleMobileNoChange} onBlur={checkReturningMember} placeholder="No spaces or +91" required minLength={10} />
+                                <label htmlFor="address">Current address</label>
                                 <textarea name="address" id="address" rows="4" ref={addressRef} value={address} onChange={(e) => setAddress(e.target.value)} required ></textarea>
                                 {formError?.field === "address" && <p className='formError' role="alert">{formError.message}</p>}
                                 <div className='adjustWidth'>
@@ -264,6 +341,7 @@ const Home = () => {
                             </form>
                         </div>
                     </div>
+                    {renewal && <RenewalModal renewal={renewal} submitting={askingRenewal} error={renewalError} onChoose={handleRenewalChoice} onClose={() => setRenewal(null)} />}
                     <ConditionsModal conditionModal={conditionModal} setConditionModal={setConditionModal} />
                 </>)
             }

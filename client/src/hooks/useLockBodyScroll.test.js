@@ -1,11 +1,15 @@
 import React from 'react';
 import { render } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
 import GymContext from '../context/Gym/GymContext';
 import AdminPannelModal from '../Components/AdminPannelModal';
 import DeadlinePannelModal from '../Components/DeadlinePannelModal';
 import SearchBarModal from '../Components/SearchBarModal';
 import SubscriptionEndModal from '../Components/SubscriptionEndModal';
 import ConditionsModal from '../Components/ConditionsModal';
+
+// The popups of an approved member load the renewal details; these tests never let them arrive
+const context = { imageBase64: '', fetchUserImage: () => { }, fetchRenewal: () => new Promise(() => { }), applyRenewal: () => { } };
 
 const member = ['rahul', 'rahul@example.com', '9000000001', 'Byculla Mumbai', 'file-a', '05-11-2026', '05-11-2027', '2000-01-01', '26', 'O+', 'Morning', 'Yes', '6000', 'Admin', 'No', 'No', 'Online'];
 
@@ -31,9 +35,11 @@ describe.each([
     ['ConditionsModal', ConditionsModal, 'conditionModal'],
 ])('%s', (name, Modal, openProp) => {
     const modal = (isOpen) => (
-        <GymContext.Provider value={{ imageBase64: '', fetchUserImage: () => { } }}>
-            <Modal data={member} dateDiff={3} {...{ [openProp]: isOpen }} />
-        </GymContext.Provider>
+        <MemoryRouter>
+            <GymContext.Provider value={context}>
+                <Modal data={member} dateDiff={3} {...{ [openProp]: isOpen }} />
+            </GymContext.Provider>
+        </MemoryRouter>
     );
 
     test('locks the page only while it is open', () => {

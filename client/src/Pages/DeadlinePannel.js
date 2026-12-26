@@ -88,8 +88,8 @@ const DeadlinePannel = () => {
                 <h1>Membership Dashboard ({membershipData === 1 ? "0" : membershipData.length})</h1>
                 <hr />
                 {membershipData === 1 ? (<p className='emptyParaMsg'>All memberships are up to date.</p>) : <div className="membershipPannelBox">
-                    {membershipData.map((data, index) => {
-                        return <DeadlinePannelInner key={index} data={data} />
+                    {membershipData.map((data) => {
+                        return <DeadlinePannelInner key={data[4]} data={data} />
                     })}
 
                 </div>}

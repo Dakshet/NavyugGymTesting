@@ -70,8 +70,8 @@ const SubscriptionEnd = () => {
             <h1>Membership End Dashboard ({subscriptionEnd === 1 ? "0" : subscriptionEnd.length})</h1>
             <hr />
             {subscriptionEnd === 1 ? (<p className='emptyParaMsg'>No recent expirations.</p>) : <div className="subscriptionEndBox">
-                {subscriptionEnd.map((data, index) => {
-                    return <SubscriptionEndInner key={index} data={data} />
+                {subscriptionEnd.map((data) => {
+                    return <SubscriptionEndInner key={data[4]} data={data} />
                 })}
             </div>}
         </div>

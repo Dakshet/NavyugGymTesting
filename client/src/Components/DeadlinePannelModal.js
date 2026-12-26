@@ -1,6 +1,7 @@
 import React, { useContext, useEffect } from 'react'
 import "./DeadlinePannelModal.css"
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
+import RenewalPanel from './RenewalPanel';
 import GymContext from '../context/Gym/GymContext';
 
 const DeadlinePannelModal = ({ data, dateDiff, openDeadlinePannelInfo, setOpenDeadlinePannelInfo }) => {
@@ -50,6 +51,7 @@ const DeadlinePannelModal = ({ data, dateDiff, openDeadlinePannelInfo, setOpenDe
                         <h6>Amount: {data[12]}</h6>
                     </div>
                     <h6>Fee Receiver: {data[13]}</h6>
+                    {openDeadlinePannelInfo && data[11] === "Yes" && <RenewalPanel memberId={data[4]} onClose={() => setOpenDeadlinePannelInfo(false)} />}
                 </div>
             </div>
         </div >

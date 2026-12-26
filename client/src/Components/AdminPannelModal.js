@@ -1,6 +1,7 @@
 import React, { useContext, useEffect } from 'react'
 import "./AdminPannelModal.css"
 import useLockBodyScroll from '../hooks/useLockBodyScroll';
+import RenewalPanel from './RenewalPanel';
 // import { useNavigate } from 'react-router-dom';
 import GymContext from '../context/Gym/GymContext';
 
@@ -50,6 +51,7 @@ const AdminPannelModal = ({ data, openAddPanelUserInfo, setOpenAddPanelUserInfo 
                         <h6>Amount: {data[12] ? `₹${data[12]}` : "From address"}</h6>
                     </div>
                     <h6>Payment: {data[16] || "Offline"}</h6>
+                    {openAddPanelUserInfo && data[11] === "Yes" && <RenewalPanel memberId={data[4]} onClose={() => setOpenAddPanelUserInfo(false)} />}
                 </div>
             </div>
         </div >

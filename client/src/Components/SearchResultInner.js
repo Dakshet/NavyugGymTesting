@@ -52,7 +52,7 @@ const SearchResultInner = ({ data }) => {
 
     return (
         <>
-            <SearchBarModal data={data} dateDiff={dateDiff} openSearchBarModal={openSearchBarModal} setOpenSearchBarModal={setOpenSearchBarModal} />
+            <SearchBarModal data={data} dateDiff={dateDiff} expires={expires} openSearchBarModal={openSearchBarModal} setOpenSearchBarModal={setOpenSearchBarModal} />
             <div className='searchResultInner' onClick={() => setOpenSearchBarModal(true)}>
                 <div className="searchResultInnerBox">
                     <h5>Name: {data[0].toUpperCase()}</h5>
