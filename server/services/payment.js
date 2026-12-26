@@ -45,15 +45,15 @@ function buildUpiLink(amount, memberName) {
     return `upi://pay?${params.join("&")}`;
 }
 
-function buildWhatsappLink(amount, memberName) {
-    const text = `Hello, I am ${memberName}. I have paid Rs ${amount} for my ${GYM_NAME} membership. I am attaching the payment screenshot. Please check it and confirm my membership. Thank you.`;
+function buildWhatsappLink(amount, memberName, isRenewal) {
+    const text = `Hello, I am ${memberName}. I have paid Rs ${amount} for my ${GYM_NAME} membership${isRenewal ? " renewal" : ""}. I am attaching the payment screenshot. Please check it and confirm my membership. Thank you.`;
     return `https://wa.me/${requireEnv("GYM_WHATSAPP_NUMBER")}?text=${encodeURIComponent(text)}`;
 }
 
-async function buildPaymentDetails(amount, memberName) {
+async function buildPaymentDetails(amount, memberName, isRenewal = false) {
     const upiLink = buildUpiLink(amount, memberName);
     const qrCode = await QRCode.toDataURL(upiLink, { width: 320, margin: 2 });
-    return { amount, upiLink, qrCode, whatsappLink: buildWhatsappLink(amount, memberName) };
+    return { amount, upiLink, qrCode, whatsappLink: buildWhatsappLink(amount, memberName, isRenewal) };
 }
 
 module.exports = { assertPaymentConfigured, createPaymentToken, verifyPaymentToken, buildPaymentDetails };

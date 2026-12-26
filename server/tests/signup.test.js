@@ -44,7 +44,7 @@ describe("POST /user/signup", () => {
         expect(res.status).toBe(200);
         expect(res.body.success).toBe(true);
         expect(sheetsApi.spreadsheets.values.append).toHaveBeenCalledTimes(1);
-        expect(store.UserData[1]).toEqual(["rahul sharma", "rahul@example.com", "9000000001", "Apna Boys Hostel", "new-photo-id", "10-11-2026", "10-11-2027", "01-01-2000", "26", "O+", "Morning", "No", 3000, "", "No", "No", "Offline", "", ""]);
+        expect(store.UserData[1]).toEqual(["rahul sharma", "rahul@example.com", "9000000001", "Apna Boys Hostel", "new-photo-id", "10-11-2026", "10-11-2027", "01-01-2000", "26", "O+", "Morning", "No", 3000, "", "No", "No", "Offline", "", "", ""]);
     });
 
     test("uploads the photo to the configured Drive folder, named after the email", async () => {
@@ -101,7 +101,7 @@ describe("POST /user/signup", () => {
     });
 
     test("an email already in the sheet is refused, ignoring case, and the member is untouched", async () => {
-        const existing = memberRow({ email: "Rahul@example.com", fileId: "old-photo", paid: "Yes", amount: "3000" });
+        const existing = memberRow({ email: "Rahul@example.com", mobile: "9111111111", fileId: "old-photo", paid: "Yes", amount: "3000" });
         resetFakes({ userRows: [existing] });
 
         const res = await submitSignup({ email: "RAHUL@example.com" });
@@ -140,7 +140,7 @@ describe("POST /user/signup", () => {
         test.each([
             ["the address differs", {}, { address: "Nallasopara West, Mumbai" }],
             ["the mobile number differs", { mobile: "9111111111" }, {}],
-            ["the member is already approved", { paid: "Yes" }, {}],
+            ["the member is approved but the mobile number differs", { paid: "Yes", mobile: "9111111111" }, {}],
             ["the saved application is offline", { mode: "Offline" }, {}],
             ["the retry chooses offline", {}, { paymentMode: "Offline" }],
         ])("says the email is already registered when %s", async (_label, row, fields) => {

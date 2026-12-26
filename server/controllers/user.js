@@ -11,6 +11,9 @@ const TOKEN_EXPIRATION = "45m";     // Token will expire in 1 hour (use other fo
 const bcrypt = require("bcryptjs")
 const { getMembershipFee, CAMPUS_FEE, NEARBY_FEE } = require("../services/addressPricing");
 const { assertPaymentConfigured, createPaymentToken, verifyPaymentToken, buildPaymentDetails } = require("../services/payment");
+const { getRenewal } = require("../services/renewal");
+const { getIstDateParts, formatSheetDate, parseSheetDate, todayIst, addDays } = require("../services/sheetDates");
+const { COL, LAST_COLUMN, PAYMENT_MODE, PAYMENT_METHOD } = require("../services/userColumns");
 
 
 // Keys 
@@ -19,13 +22,8 @@ const client_email = process.env.CLIENT_EMAIL
 const spreadsheetId = process.env.SPREADSHEETID
 const PHOTO_FOLDER_ID = process.env.DRIVE_PHOTO_FOLDER_ID
 
-// UserData column positions (0-based) used by the signup, payment and cleanup code
-const COL = {
-    NAME: 0, EMAIL: 1, MOBILE: 2, ADDRESS: 3, FILE_ID: 4, START_DATE: 5, END_DATE: 6,
-    PAID: 11, AMOUNT: 12, PAYMENT_MODE: 16,
-};
-const LAST_COLUMN = "S";
-const PAYMENT_MODE = { ONLINE: "Online", OFFLINE: "Offline" };
+// Shown to members in the emails; left out of the text when it is not set
+const GYM_EMAIL = process.env.GYM_EMAIL
 
 
 // Get Auth Here
@@ -97,19 +95,6 @@ async function uploadToGoogleDrive(fileBuffer, mimeType, fileName) {
     return response.data;
 }
 
-
-// Business dates are IST. Vercel runs in UTC, so read the date parts in Asia/Kolkata explicitly
-// instead of using the local getters on new Date().
-function getIstDateParts(date = new Date()) {
-    const parts = new Intl.DateTimeFormat("en-US", { timeZone: "Asia/Kolkata", year: "numeric", month: "numeric", day: "numeric" }).formatToParts(date);
-    const partValue = (type) => Number(parts.find((part) => part.type === type).value);
-    return { year: partValue("year"), month: partValue("month"), day: partValue("day") };
-}
-
-// Sheet date format: DD-MM-YYYY
-function formatSheetDate({ year, month, day }) {
-    return `${String(day).padStart(2, '0')}-${String(month).padStart(2, '0')}-${year}`;
-}
 
 // Method
 async function createPdf(fullName, fullInfo, amount, userName, paymentMethod) {
@@ -364,6 +349,18 @@ function isSameAddress(first, second) {
     return simplify(first) === simplify(second);
 }
 
+// What the renewal popup shows a returning member, or null when the row cannot be renewed.
+// Callers must check that the mobile number matches: the token lets its holder ask for the renewal.
+function buildMemberRenewal(row) {
+    const renewal = getRenewal(row);
+    if (!renewal) return null;
+    return {
+        ...renewal,
+        name: capitalizeFullName(row[COL.NAME]),
+        token: renewal.canRenew ? createPaymentToken(row[COL.FILE_ID]) : null,
+    };
+}
+
 // Answers a signup whose email is already in the sheet. Normally that is refused, but a member whose
 // connection dropped after an online signup was saved gets their payment link again instead of being stuck.
 // Email and mobile must both match, so knowing someone's email alone reveals nothing more. The address must
@@ -377,6 +374,11 @@ function respondToExistingEmail(res, row, { mobileNo, address, paymentMode }) {
 
     if (isRetry) {
         return res.status(200).json({ success: true, Data: { paymentMode, paymentToken: createPaymentToken(row[COL.FILE_ID]) } })
+    }
+
+    const renewal = String(row[COL.MOBILE]) === mobileNo ? buildMemberRenewal(row) : null;
+    if (renewal) {
+        return res.status(409).json({ success: false, Field: "email", Error: "You are already a member.", Renewal: renewal })
     }
     return res.status(409).json({ success: false, Field: "email", Error: "This email is already registered. Please contact the gym to change your details." })
 }
@@ -428,10 +430,10 @@ async function createUser(req, res) {
         });
 
         const sheets = await accessGoogleSheet();
-        // Columns A..S. R (payment method) and S (payment date) are filled on approval.
+        // Columns A..T. R (payment method) and S (payment date) are filled on approval, T (renewal request) by a renewal.
         const rowValues = [[
             fName.trim().toLowerCase(), email, mobileNo, address, newFileId, startDate, endDate, dOB, age, bloodGroup, workoutTime,
-            "No", getMembershipFee(address), "", "No", "No", paymentMode, "", "",
+            "No", getMembershipFee(address), "", "No", "No", paymentMode, "", "", "",
         ]];
 
         const emptyIndex = data.findIndex((row) => row.length === 0);
@@ -485,17 +487,211 @@ async function fetchPaymentDetails(req, res) {
         }
 
         const name = capitalizeFullName(row[COL.NAME]);
-        if (row[COL.PAID] === "Yes") {
+        const renewal = getRenewal(row);
+        if (row[COL.PAID] === "Yes" && !renewal?.isRequested) {
             return res.status(200).json({ success: true, Data: { status: "accepted", name } })
         }
 
-        const amount = Number(row[COL.AMOUNT]);
+        const amount = renewal ? renewal.amount : Number(row[COL.AMOUNT]);
         if (!(amount > 0)) {
             throw new Error("Stored amount is missing or invalid");
         }
 
-        const details = await buildPaymentDetails(amount, name);
+        const details = await buildPaymentDetails(amount, name, Boolean(renewal));
         return res.status(200).json({ success: true, Data: { status: "pending", name, ...details } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+
+// The renewal popup asks this as soon as the email and mobile are typed. Public, so it answers only
+// when both belong to the same approved member; every other case looks the same as "not a member".
+async function checkRenewal(req, res) {
+    try {
+        const email = normalizeEmail(req.body.email);
+        const mobileNo = String(req.body.mobileNo ?? "");
+
+        const data = await fetchData();
+        const row = data[findRowByEmail(data, email)];
+        const isSameMember = row !== undefined && String(row[COL.MOBILE]) === mobileNo;
+
+        return res.status(200).json({ success: true, Data: { renewal: isSameMember ? buildMemberRenewal(row) : null } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// The member asks to renew. Only the request date (T) and the payment choice (Q) are saved here:
+// the membership dates change when the admin approves.
+async function requestRenewal(req, res) {
+    try {
+        const { token, paymentMode } = req.body;
+
+        const fileId = verifyPaymentToken(token);
+        if (!fileId) {
+            return res.status(401).json({ success: false, Error: "This renewal has expired. Please enter your details again." })
+        }
+        if (!Object.values(PAYMENT_MODE).includes(paymentMode)) {
+            return res.status(400).json({ success: false, Error: "Please choose how you will pay." })
+        }
+        if (paymentMode === PAYMENT_MODE.ONLINE) {
+            assertPaymentConfigured();
+        }
+
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, fileId);
+        if (rowIndex === -1) {
+            return res.status(404).json({ success: false, Error: "This membership no longer exists. Please fill the form again." })
+        }
+
+        const renewal = getRenewal(data[rowIndex]);
+        if (!renewal?.canRenew) {
+            return res.status(409).json({ success: false, Error: "This membership cannot be renewed yet." })
+        }
+
+        const sheetRow = rowIndex + 2;
+        // A second request keeps the first date, because that date decides the new start
+        const requestDate = renewal.requestedOn ?? formatSheetDate(getIstDateParts());
+        const sheets = await accessGoogleSheet();
+        await sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            resource: {
+                valueInputOption: "USER_ENTERED",
+                data: [
+                    { range: `UserData!Q${sheetRow}`, values: [[paymentMode]] },
+                    { range: `UserData!${LAST_COLUMN}${sheetRow}`, values: [[requestDate]] },
+                ],
+            },
+        });
+
+        return res.status(200).json({ success: true, Data: { paymentMode, paymentToken: createPaymentToken(fileId) } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// Renewal details for the admin's member popup, with the QR for someone paying at the gym
+async function fetchRenewal(req, res) {
+    try {
+        const data = await fetchData();
+        const row = data[findRowByFileId(data, req.params.id)];
+        const renewal = row ? getRenewal(row) : null;
+        if (!renewal) {
+            return res.status(404).json({ success: false, Error: "Member not found!" })
+        }
+
+        const qrCode = renewal.canRenew
+            ? (await buildPaymentDetails(renewal.amount, capitalizeFullName(row[COL.NAME]), true)).qrCode
+            : null;
+        return res.status(200).json({ success: true, Data: { ...renewal, qrCode } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// The admin has received the money: move the dates on by a year and send the receipt.
+async function renewMembership(req, res) {
+    try {
+        const { paymentMethod, endDate } = req.body;
+
+        // 422, because the frontend treats 400 on an admin route as an expired login
+        if (!Object.values(PAYMENT_METHOD).includes(paymentMethod)) {
+            return res.status(422).json({ success: false, Error: "Please choose UPI or Cash." })
+        }
+
+        const adminData = await fetchAdminData();
+        const userName = adminData.find((row) => row[2] === req.user.id)?.[0];
+
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, req.params.id);
+        const row = data[rowIndex];
+        const renewal = row ? getRenewal(row) : null;
+        if (!renewal) {
+            return res.status(404).json({ success: false, Error: "Member not found!" })
+        }
+        // The end date the admin was looking at. A different one means somebody has already renewed this member.
+        if (renewal.endDate !== endDate) {
+            return res.status(409).json({ success: false, Error: `This member is already renewed till ${renewal.endDate}.` })
+        }
+        if (!renewal.canRenew) {
+            return res.status(409).json({ success: false, Error: `This member can renew from ${renewal.opensOn}.` })
+        }
+
+        const { newStart, newEnd, amount } = renewal;
+        const paymentMode = paymentMethod === PAYMENT_METHOD.UPI ? PAYMENT_MODE.ONLINE : PAYMENT_MODE.OFFLINE;
+        const paymentDate = formatSheetDate(getIstDateParts());
+        const sheetRow = rowIndex + 2;
+        const sheets = await accessGoogleSheet();
+        // One request for both ranges, so a member can never be half renewed.
+        // M..T: O and P go back to "No" so next year's reminders are sent, and T is emptied.
+        await sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            resource: {
+                valueInputOption: "USER_ENTERED",
+                data: [
+                    { range: `UserData!F${sheetRow}`, values: [[newStart, newEnd]] },
+                    { range: `UserData!M${sheetRow}`, values: [[amount, userName, "No", "No", paymentMode, paymentMethod, paymentDate, ""]] },
+                ],
+            },
+        });
+
+        const renewedRow = [
+            ...row.slice(0, COL.START_DATE), newStart, newEnd, ...row.slice(COL.END_DATE + 1, COL.AMOUNT),
+            String(amount), userName, "No", "No", paymentMode, paymentMethod, paymentDate,
+        ];
+
+        let isReceiptSent = true;
+        try {
+            const fullName = capitalizeFullName(row[COL.NAME]);
+            const content = await createPdf(fullName, renewedRow, amount, userName, paymentMethod);
+            const { subject, text } = buildRenewedMail(fullName.split(" ")[0], newStart, newEnd);
+            await sendMails(row[COL.EMAIL], subject, text, [{ filename: "gym-renewal-receipt.pdf", content, contentType: "application/pdf" }]);
+        } catch (error) {
+            // The renewal is already saved in the sheet; tell the admin the receipt did not go out
+            console.error("Renewal receipt failed:", error.message);
+            isReceiptSent = false;
+        }
+
+        return res.status(200).json({ success: true, Data: { member: renewedRow, newEnd, isReceiptSent } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// "Not paid": forgets the request. The member and the membership dates stay as they are.
+async function cancelRenewalRequest(req, res) {
+    try {
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, req.params.id);
+        if (rowIndex === -1 || !getRenewal(data[rowIndex])?.isRequested) {
+            return res.status(404).json({ success: false, Error: "This renewal request no longer exists." })
+        }
+
+        const sheets = await accessGoogleSheet();
+        await sheets.spreadsheets.values.update({
+            spreadsheetId,
+            range: `UserData!${LAST_COLUMN}${rowIndex + 2}`,
+            valueInputOption: "USER_ENTERED",
+            resource: { values: [[""]] }
+        });
+
+        return res.status(200).json({ success: true, Data: "Renewal request removed." })
 
     } catch (error) {
         console.error(error.message);
@@ -569,36 +765,19 @@ async function loginAdmin(req, res) {
 }
 
 
-// Fetch Fees pending data
+// Applications and renewals that wait for the admin
 async function fetchFeesPendingData(req, res) {
     try {
+        const data = await fetchData();
 
-        let dataArray = [];
-        let data = await fetchData();
+        // Renewals first: they are few, and their old start dates would sort them to the bottom
+        const renewals = data.filter((row) => getRenewal(row)?.isRequested);
+        const applications = sortByStartDateDesc(data.filter((row) => row[COL.PAID] === "No"));
 
-
-        for (let j = 0; j < data.length; j++) {
-
-            if (data[j][11] === "No") {
-                // console.log(data[j])
-                dataArray.push(data[j]);
-            }
-        }
-
-        // Sort in descending order (youngest first)
-        dataArray.sort((a, b) => {
-            const dateA = new Date(a[5].split('-').reverse().join('-'));
-            const dateB = new Date(b[5].split('-').reverse().join('-'));
-            return dateB - dateA;
-        });
-
-
-        return res.status(200).json({ success: true, Data: dataArray })
-
-
+        return res.status(200).json({ success: true, Data: [...renewals, ...applications] })
 
     } catch (error) {
-        console.log(error.message);
+        console.error(error.message);
         return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
@@ -647,27 +826,6 @@ const UNPAID_KEEP_DAYS = 7;
 const COL_FLAG_FIVE_DAY = "O";
 const COL_FLAG_EXPIRY_DAY = "P";
 
-// "DD-MM-YYYY" or "D-M-YYYY" (Sheets drops the zeros) -> Date at local midnight, comparable with todayIst().
-// Returns null when the cell is empty or not a real date, so callers must skip the row instead of guessing.
-function parseSheetDate(value) {
-    const match = /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(String(value ?? "").trim());
-    if (!match) return null;
-    const [day, month, year] = match.slice(1).map(Number);
-    const date = new Date(year, month - 1, day);
-    return date.getMonth() === month - 1 && date.getDate() === day ? date : null;
-}
-
-function todayIst() {
-    const { year, month, day } = getIstDateParts();
-    return new Date(year, month - 1, day);
-}
-
-function addDays(date, days) {
-    const result = new Date(date);
-    result.setDate(result.getDate() + days);
-    return result;
-}
-
 // Newest start date first
 function sortByStartDateDesc(rows) {
     return rows.sort((a, b) => {
@@ -682,6 +840,17 @@ function capitalizeFirstName(fullName) {
     return first.charAt(0).toUpperCase() + first.slice(1);
 }
 
+const CONTACT_LINES = `If you have any questions, please ${GYM_EMAIL ? `email us at ${GYM_EMAIL} or ` : ""}contact our team directly:
+                        - Mahesh Wagh: +91 8291616435
+                        - Suresh Tambe: +91 9870216612
+                        - Santosh Mahaprolkar: +91 9969087553`;
+
+const HOW_TO_RENEW = `How to Renew Your Membership:
+    - Online: Open www.navyuggym.in and enter the same email and mobile number you joined with. Your renewal opens there, with the new dates and the fee. You do not need to fill the full form again.
+    - At the gym: Visit the front desk and our team will renew it for you.
+
+${CONTACT_LINES}`;
+
 function buildReminderMail(mailType, firstName, date) {
     if (mailType === "beforeFiveDays") {
         return {
@@ -693,12 +862,7 @@ We hope this message finds you well! This is a friendly reminder that your subsc
 
 We encourage you to renew your membership to continue enjoying our facilities, and the support of our dedicated team to help you reach your fitness goals.
 
-How to Renew Your Membership:
-    - Visit Us at the Front Desk - Our team will be happy to assist you with the renewal process.
-    - Contact Us: If you have any questions, please reach out to us via email at navyuggym@gmail.com or contact our team directly:
-                        - Mahesh Wagh: +91 8291616435
-                        - Suresh Tambe: +91 9870216612
-                        - Santosh Mahaprolkar: +91 9969087553
+${HOW_TO_RENEW}
 
 We appreciate your commitment to fitness and look forward to supporting you on your journey at Navyug Gym. Don’t hesitate to reach out if you have any questions or need assistance.
 
@@ -719,14 +883,7 @@ We hope you're doing well! We wanted to remind you that your subscription with N
 
 To continue enjoying uninterrupted access to our facilities, and support, we encourage you to renew your membership as soon as possible.
 
-How to Renew Your Membership:
-    - Visit Us at the Front Desk - Our team will be happy to assist you with the renewal process.
-    - Contact Us: If you have any questions, please reach out to us via email at navyuggym@gmail.com or contact our team directly:
-                        - Mahesh Wagh: +91 8291616435
-                        - Suresh Tambe: +91 9870216612
-                        - Santosh Mahaprolkar: +91 9969087553'
-
-To renew your subscription online, please visit our website at [www.navyuggym.in] and fill out the form provided.
+${HOW_TO_RENEW}
 
 We appreciate your commitment to fitness and look forward to supporting you on your journey at Navyug Gym. Don’t hesitate to reach out if you have any questions or need assistance.
 
@@ -735,6 +892,25 @@ Thank you for being a valued member of our gym family!
 Warm regards,
 The Navyug Gym Team
                 `
+    };
+}
+
+
+function buildRenewedMail(firstName, startDate, endDate) {
+    return {
+        subject: "Your Navyug Gym Membership is Renewed",
+        text: `
+Dear ${firstName},
+
+Thank you for staying with us. Your Navyug Gym membership is renewed from ${startDate} to ${endDate}.
+
+Your receipt is attached to this email.
+
+${CONTACT_LINES}
+
+Best regards,
+Navyug Gym Team
+        `
     };
 }
 
@@ -796,6 +972,8 @@ async function sendExpiryReminders() {
     for (let item = 0; item < data.length; item++) {
         const row = data[item];
         if (row.length === 0 || row[COL.PAID] !== "Yes") continue;
+        // Already asked to renew: only the admin's approval is missing
+        if (getRenewal(row, currentDate)?.isRequested) continue;
 
         const endDate = parseSheetDate(row[6]);
         if (!endDate) {
@@ -850,6 +1028,8 @@ function getPurgeReason(row, currentDate) {
     if (row[COL.PAID] === "No" && isOlderThan(row[COL.START_DATE], UNPAID_KEEP_DAYS)) {
         return `unpaid since ${row[COL.START_DATE]}`;
     }
+    // Someone who has asked to renew may have paid already
+    if (getRenewal(row, currentDate)?.isRequested) return null;
     if (isOlderThan(row[COL.END_DATE], PURGE_GRACE_DAYS)) {
         return `membership expired on ${row[COL.END_DATE]}`;
     }
@@ -940,7 +1120,7 @@ async function acceptFeesPayment(req, res) {
         const storedAmount = Number(fullInfo[COL.AMOUNT]);
         const amount = [CAMPUS_FEE, NEARBY_FEE].includes(storedAmount) ? storedAmount : getMembershipFee(fullInfo[COL.ADDRESS]);
 
-        const paymentMethod = fullInfo[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE ? "UPI" : "Cash";
+        const paymentMethod = fullInfo[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE ? PAYMENT_METHOD.UPI : PAYMENT_METHOD.CASH;
         const sheetRow = rowIndex + 2;
         const sheets = await accessGoogleSheet();
         // One request for both ranges, so a member can never be half approved
@@ -982,10 +1162,7 @@ Here are the next steps and some important details:
     2] Schedule and Timing: Navyug Gym is open from:- Monday to Saturday: 6:00 AM to 10:00 AM and 4:00 PM to 10:00 PM.
     3] Stay Connected: 
             - Join our official WhatsApp group for updates and announcements: https://chat.whatsapp.com/Csig12I7EnyH3l2G4Aaafl.
-            - If you have any questions, please reach out to us via email at navyuggym@gmail.com or contact our team directly:
-                    - Mahesh Wagh: +91 8291616435
-                    - Suresh Tambe: +91 9870216612
-                    - Santosh Mahaprolkar: +91 9969087553
+            - ${CONTACT_LINES}
 
 What to Bring on Your First Day:
 - Gym attire and any personal equipment you might need.
@@ -1355,6 +1532,11 @@ async function countWebVisit(req, res) {
 module.exports = {
     createUser,
     fetchPaymentDetails,
+    checkRenewal,
+    requestRenewal,
+    fetchRenewal,
+    renewMembership,
+    cancelRenewalRequest,
     loginAdmin,
     searchUser,
     fetchFeesPendingData,

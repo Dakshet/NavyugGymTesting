@@ -11,3 +11,4 @@ process.env.CLIENT_EMAIL = "svc@example.com";
 process.env.PAYMENT_TOKEN_SECRET = "test-payment-secret";
 process.env.GYM_UPI_ID = "gym@testbank";
 process.env.GYM_WHATSAPP_NUMBER = "919000000000";
+process.env.GYM_EMAIL = "gym-contact@example.com";

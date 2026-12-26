@@ -1,5 +1,5 @@
 const express = require("express");
-const { createUser, loginAdmin, fetchFeesPendingData, searchUser, feesDeadlineData, acceptFeesPayment, deletePendingUserData, fetchImage, fetchHomeData, feesSubscriptionEndData, runDailyMaintenance, fetchDataMonthWise, fetchDaysForSubscriptionEnd, countWebVisit, fetchPaymentDetails } = require("../controllers/user");
+const { createUser, loginAdmin, fetchFeesPendingData, searchUser, feesDeadlineData, acceptFeesPayment, deletePendingUserData, fetchImage, fetchHomeData, feesSubscriptionEndData, runDailyMaintenance, fetchDataMonthWise, fetchDaysForSubscriptionEnd, countWebVisit, fetchPaymentDetails, checkRenewal, requestRenewal, fetchRenewal, renewMembership, cancelRenewalRequest } = require("../controllers/user");
 const { fetchUser } = require("../middleware/fetchUser");
 const { verifyCron } = require("../middleware/verifyCron");
 const { uploadPhoto } = require("../middleware/uploadPhoto");
@@ -10,12 +10,17 @@ const router = express.Router();
 router.post("/signup", uploadPhoto, createUser);
 // Public: the signed token in the URL is the authorisation
 router.get("/payment/:token", fetchPaymentDetails);
+router.post("/renewal/check", checkRenewal);
+router.post("/renewal/request", requestRenewal);
 router.post("/login/admin", loginAdmin);
 router.get("/admin/feespending", fetchUser, fetchFeesPendingData);
 router.get("/admin/search/", fetchUser, searchUser);
 router.get("/admin/feesdeadline", fetchUser, feesDeadlineData);
 router.put("/admin/feesaccept/:id", fetchUser, acceptFeesPayment);
 router.delete("/admin/deletedata/:id", fetchUser, deletePendingUserData);
+router.get("/admin/renewal/:id", fetchUser, fetchRenewal);
+router.put("/admin/renewal/:id", fetchUser, renewMembership);
+router.delete("/admin/renewal/:id", fetchUser, cancelRenewalRequest);
 router.get("/admin/fetchimage/:id", fetchUser, fetchImage)
 router.get("/admin/homedata", fetchUser, fetchHomeData);
 router.get("/admin/feesend", fetchUser, feesSubscriptionEndData);
