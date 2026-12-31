@@ -9,8 +9,8 @@ const AdminPannelInner = ({ data, pendingData, setPendingData }) => {
 
     const navigate = useNavigate();
 
-    const [amount, setAmount] = useState("");
     const [pStatus, setPStatus] = useState("");
+    const [submitting, setSubmitting] = useState(false);
     const [openAddPanelUserInfo, setOpenAddPanelUserInfo] = useState("");
     const { aceeptMemberRequest, deleteMemberRequest } = useContext(GymContext);
 
@@ -30,19 +30,20 @@ const AdminPannelInner = ({ data, pendingData, setPendingData }) => {
 
 
     // Handle Submit Data
-    const handleSubmitData = useCallback((e) => {
+    const handleSubmitData = useCallback(async (e) => {
+        e.preventDefault();
         if (pendingData === 0) {
             navigate("/admin")
             setPendingData(1)
         }
         else {
-            e.preventDefault();
-            aceeptMemberRequest(data[4], amount, pStatus)
-            setAmount("")
-            setPStatus("")
+            if (pStatus !== "Yes") return;
+            setSubmitting(true);
+            await aceeptMemberRequest(data[4]);
+            setSubmitting(false);
         }
 
-    }, [aceeptMemberRequest, data, amount, pStatus, pendingData, setPendingData, navigate])
+    }, [aceeptMemberRequest, data, pStatus, pendingData, setPendingData, navigate])
 
 
     // Handle Delete Data
@@ -67,17 +68,11 @@ const AdminPannelInner = ({ data, pendingData, setPendingData }) => {
                     <h5 onClick={() => setOpenAddPanelUserInfo(true)}>Name: {data[0].toUpperCase()}</h5>
                     <h6 onClick={() => setOpenAddPanelUserInfo(true)}>Phone no: +91 {data[2]}</h6>
                     <h6 onClick={() => setOpenAddPanelUserInfo(true)}>Address: {data[3].split(" ").slice(0, wordCount).join(" ") + "..."}</h6>
+                    <h6>Amount: {data[12] ? `₹${data[12]}` : "From address"}</h6>
+                    <h6>Payment: {data[16] || "Offline"}</h6>
 
                     <form action="" onSubmit={handleSubmitData}>
                         <div className='formInnerSelectBox'>
-                            <div>
-                                <label htmlFor="amount">Amount</label>
-                                <select name="amount" id="amount" value={amount} required onChange={(e) => setAmount(e.target.value)}>
-                                    <option value="">Select Amount:</option>
-                                    <option value="3000">3000</option>
-                                    <option value="6000">6000</option>
-                                </select>
-                            </div>
                             <div>
                                 <label htmlFor="pStatus">Paid Status:</label>
                                 <select name="pStatus" id="pStatus" required value={pStatus} onChange={(e) => setPStatus(e.target.value)}>
@@ -88,9 +83,10 @@ const AdminPannelInner = ({ data, pendingData, setPendingData }) => {
                             </div>
                         </div>
                         <p>Application Date: {data[5]}</p>
+                        {pStatus === "No" && <p role="alert">Approve only after the payment is received.</p>}
                         <div className='addFormBtn'>
-                            <button type='button' className='adminPannelBtn' onClick={handleDeleteData}>Delete</button>
-                            <button type='submit' className='adminPannelBtn' >Submit</button>
+                            <button type='button' className='adminPannelBtn' disabled={submitting} onClick={handleDeleteData}>Delete</button>
+                            <button type='submit' className='adminPannelBtn' disabled={submitting}>Submit</button>
                         </div>
                     </form>
                 </div >

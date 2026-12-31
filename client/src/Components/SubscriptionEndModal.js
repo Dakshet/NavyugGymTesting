@@ -1,9 +1,11 @@
 import React, { useContext, useEffect } from 'react'
 import "./SubscriptionEndModal.css"
+import useLockBodyScroll from '../hooks/useLockBodyScroll';
+import RenewalPanel from './RenewalPanel';
 import GymContext from '../context/Gym/GymContext';
 
 const SubscriptionEndModal = ({ data, dateDiff, openSubscriptionEndPannelInfo, setOpenSubscriptionEndPannelInfo }) => {
-
+    useLockBodyScroll(openSubscriptionEndPannelInfo);
 
     const { imageBase64, fetchUserImage } = useContext(GymContext);
 
@@ -51,6 +53,7 @@ const SubscriptionEndModal = ({ data, dateDiff, openSubscriptionEndPannelInfo, s
                         <h6>Amount: {data[12]}</h6>
                     </div>
                     <h6>Fee Receiver: {data[13]}</h6>
+                    {openSubscriptionEndPannelInfo && data[11] === "Yes" && <RenewalPanel memberId={data[4]} onClose={() => setOpenSubscriptionEndPannelInfo(false)} />}
                 </div>
             </div>
         </div >

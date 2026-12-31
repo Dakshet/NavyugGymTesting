@@ -1,4 +1,4 @@
-import React, { useState } from 'react'
+import React, { useCallback, useState } from 'react'
 import GymContext from './GymContext'
 
 const GymState = (props) => {
@@ -221,15 +221,8 @@ const GymState = (props) => {
     }
 
 
-    // Get search user data
-    const aceeptMemberRequest = async (id, amount, pStatus) => {
-
-        const acceptFeesArray = pendingData.filter((ids) => ids[4] !== id);
-
-        setPendingData(acceptFeesArray);
-        if (acceptFeesArray.length === 0) {
-            setPendingData(1);
-        }
+    // Approve a pending member. The server decides the amount and the payment method.
+    const aceeptMemberRequest = async (id) => {
 
         try {
             const response = await fetch(`${host}/user/admin/feesaccept/${id}`, {
@@ -237,37 +230,33 @@ const GymState = (props) => {
                 headers: {
                     "Content-Type": "application/json",
                     "auth_token": localStorage.getItem("gymdata")
-                    // "auth_token": "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJ1c2VyIjp7ImlkIjoiODEwNDEzMDE3NiJ9LCJpYXQiOjE3MzA5MDM0MjN9.Af9xlNcXZfd7k2Ycdao3M8FoEnfKcv3plTHwCV_jPgI"
-                },
-                body: JSON.stringify({ amount })
+                }
             })
 
+            const json = await response.json();
+
             if (response.ok) {
-                const json = await response.json();
-
-                if (json.Data) {
-                    alert(json.Data);
-                }
-
-                else {
-                    console.log(json.Error);
-                }
+                // Removed only after the server confirms, so a failed approval stays in the list
+                setPendingData((prev) => {
+                    if (!Array.isArray(prev)) return prev;
+                    const remaining = prev.filter((row) => row[4] !== id);
+                    return remaining.length === 0 ? 1 : remaining;
+                });
+                alert(json.Data);
+            }
+            else if (response.status === 400) {
+                alert("Expired token. Please log in again.")
+                localStorage.removeItem("gymdata")
+                setPendingData(0)
             }
             else {
-                if (response.status === 400) {
-                    alert("Expired token. Please log in again.")
-                    localStorage.removeItem("gymdata")
-                    setPendingData(0)
-                }
-                else {
-                    console.log(`Error fetching accept member request: ${response.status} ${response.statusText}`)
-                }
+                alert(json.Error);
             }
 
         } catch (error) {
             // Catch any network or unexpected errors
             console.error("Error fetching the accept member request:", error);
-
+            alert("Network error. Refresh the list to check whether the member was approved.");
         }
     }
 
@@ -325,6 +314,62 @@ const GymState = (props) => {
             console.error("Error fetching the delete member request:", error);
         }
     }
+
+
+    // Shared by the renewal calls below. Never throws: returns { data } or { error, isExpired }.
+    const requestRenewalApi = useCallback(async (method, id, body) => {
+        try {
+            const response = await fetch(`${host}/user/admin/renewal/${id}`, {
+                method,
+                headers: {
+                    "Content-Type": "application/json",
+                    "auth_token": localStorage.getItem("gymdata")
+                },
+                body: body && JSON.stringify(body)
+            })
+
+            const json = await response.json();
+
+            if (response.ok) {
+                return { data: json.Data };
+            }
+            if (response.status === 400) {
+                localStorage.removeItem("gymdata")
+                return { error: "Your login has expired. Please log in again.", isExpired: true };
+            }
+            return { error: json.Error };
+
+        } catch (error) {
+            console.error("Error in the renewal request:", error);
+            return { error: "Network error, please try again." };
+        }
+    }, [host]);
+
+    const fetchRenewal = useCallback((id) => requestRenewalApi("GET", id), [requestRenewalApi]);
+
+    // endDate is the date on the admin's screen; the server refuses if the member was renewed meanwhile
+    const renewMember = useCallback((id, paymentMethod, endDate) => requestRenewalApi("PUT", id, { paymentMethod, endDate }), [requestRenewalApi]);
+
+    const cancelRenewalRequest = useCallback((id) => requestRenewalApi("DELETE", id), [requestRenewalApi]);
+
+    // Brings the lists on screen in line with a finished renewal, or with a removed request (no member row)
+    const applyRenewal = useCallback((id, member) => {
+        const withoutMember = (prev) => {
+            if (!Array.isArray(prev) || prev.length === 0) return prev;
+            const remaining = prev.filter((row) => row[4] !== id);
+            return remaining.length === 0 ? 1 : remaining;
+        };
+        setPendingData(withoutMember);
+        if (!member) return;
+
+        // A renewed member is neither ending soon nor ended
+        setMembershipData(withoutMember);
+        setSubscriptionEnd(withoutMember);
+
+        const withNewRow = (prev) => Array.isArray(prev) ? prev.map((row) => row[4] === id ? member : row) : prev;
+        setSearchUser(withNewRow);
+        setMonthwiseData(withNewRow);
+    }, []);
 
 
     // Fetch subscription end data
@@ -388,7 +433,10 @@ const GymState = (props) => {
 
         try {
             const response = await fetch(`${host}/user/admin/fetchimage/${id}`, {
-                method: "GET"
+                method: "GET",
+                headers: {
+                    "auth_token": localStorage.getItem("gymdata")
+                }
             })
 
             if (response.ok) {
@@ -545,7 +593,7 @@ const GymState = (props) => {
 
 
     return (
-        <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, membershipData, setMembershipData, fetchMembershipStatusUserData, homeAdminData, setHomeAdminData, fetchHomeAdminData, searchUser, setSearchUser, fetchSearchUser, aceeptMemberRequest, deleteMemberRequest, subscriptionEnd, setSubscriptionEnd, fetchSubscriptionEndUserData, imageBase64, fetchUserImage, monthwiseData, setMonthwiseData, fetchDataMonthWise, fetchDays, fetchDaysForSubscriptionEnd, countWebVisit }}>
+        <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, membershipData, setMembershipData, fetchMembershipStatusUserData, homeAdminData, setHomeAdminData, fetchHomeAdminData, searchUser, setSearchUser, fetchSearchUser, aceeptMemberRequest, deleteMemberRequest, fetchRenewal, renewMember, cancelRenewalRequest, applyRenewal, subscriptionEnd, setSubscriptionEnd, fetchSubscriptionEndUserData, imageBase64, fetchUserImage, monthwiseData, setMonthwiseData, fetchDataMonthWise, fetchDays, fetchDaysForSubscriptionEnd, countWebVisit }}>
             {props.children}
         </GymContext.Provider>
     )

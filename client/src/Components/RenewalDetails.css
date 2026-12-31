@@ -1,0 +1,65 @@
+.renewalDetails {
+    margin: 0;
+}
+
+.renewalDetails div {
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    padding: 8px 0;
+    border-bottom: 1px solid #e0e0e0;
+}
+
+.renewalDetails dd {
+    margin: 0;
+    font-weight: 700;
+}
+
+/* Buttons shared by the member's popup and the admin's panel */
+.renewalBtn {
+    display: block;
+    width: 100%;
+    min-height: 48px;
+    margin: 12px 0 0;
+    padding: 10px 16px;
+    border: 2px solid #d40000;
+    border-radius: 12px;
+    background-color: #d40000;
+    color: white;
+    font-family: inherit;
+    font-size: 16px;
+    font-weight: 700;
+    cursor: pointer;
+    /* The site-wide button style fades every button in on phones */
+    animation: none;
+    opacity: 1;
+    transition: none;
+}
+
+.renewalBtn.renewalBtnOutline {
+    border-color: black;
+    background-color: white;
+    color: black;
+}
+
+.renewalBtn.renewalBtnText {
+    border-color: transparent;
+    background-color: transparent;
+    color: black;
+}
+
+.renewalBtn:disabled {
+    opacity: 0.6;
+    cursor: default;
+}
+
+.renewalBtn:focus-visible {
+    outline: 3px solid black;
+    outline-offset: 2px;
+}
+
+.renewalError {
+    margin: 12px 0 0;
+    color: #c00000;
+    font-weight: 700;
+}

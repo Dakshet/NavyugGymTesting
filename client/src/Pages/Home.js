@@ -2,7 +2,12 @@ import React, { useCallback, useEffect, useContext, useRef, useState } from 'rea
 import { useNavigate } from 'react-router-dom';
 import "./Home.css"
 import ConditionsModal from '../Components/ConditionsModal';
+import RenewalModal from '../Components/RenewalModal';
 import GymContext from '../context/Gym/GymContext';
+
+// Generous, because the photo upload can be slow on mobile data
+const SUBMIT_TIMEOUT_MS = 60000;
+const NETWORK_ERROR = "Network error, please try again.";
 
 const Home = () => {
     const navigate = useNavigate();
@@ -21,30 +26,23 @@ const Home = () => {
     const [workoutTime, setWorkoutTime] = useState("");
     const [customBloodGroup, setCustomBloodGroup] = useState("");
     const [conditionModal, setConditionModal] = useState("");
+    const [paymentMode, setPaymentMode] = useState("");
+    const [acceptedTerms, setAcceptedTerms] = useState(false);
     const [loading, setLoading] = useState(false);
+    const [formError, setFormError] = useState(null);   // { field, message }
+    const [renewal, setRenewal] = useState(null);       // what the server knows about a returning member
+    const [renewalError, setRenewalError] = useState("");
+    const [askingRenewal, setAskingRenewal] = useState(false);
 
     const imageUploadRef = useRef(null);
+    const addressRef = useRef(null);
+    const emailRef = useRef(null);
+    const lastCheckedRef = useRef("");
 
     const handleUploadImage = () => {
         imageUploadRef.current.click();
     }
 
-
-    // const uploadImage = useCallback((event) => {
-    //     const validImageTypes = ["image/jpeg", "image/jpg"];
-
-    //     try {
-    //         if (validImageTypes.includes(event.target.files[0].type)) {
-    //             setUPhoto(event.target.files[0])
-    //         }
-    //         else {
-    //             alert("Enter image in correct format!");
-    //         }
-
-    //     } catch (error) {
-    //         console.log("Error", error)
-    //     }
-    // }, [])
 
     const uploadImage = useCallback((event) => {
         const validImageTypes = ["image/jpeg", "image/jpg"];
@@ -93,10 +91,78 @@ const Home = () => {
 
 
 
+    const showRenewal = (details) => {
+        setRenewalError("");
+        setRenewal(details);
+    }
+
+
+    // A returning member should not have to fill the whole form, so look them up once both boxes are
+    // filled. If this fails, the same popup still opens after Submit.
+    const checkReturningMember = useCallback(async () => {
+        const isComplete = emailRef.current.checkValidity() && email !== "" && /^\d{10}$/.test(mobileNo);
+        const typed = `${email}|${mobileNo}`;
+        if (!isComplete || lastCheckedRef.current === typed) return;
+        lastCheckedRef.current = typed;
+
+        try {
+            const response = await fetch(`${host}/user/renewal/check`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ email, mobileNo })
+            })
+
+            const json = await response.json();
+
+            // Ignore an answer about details that have been changed since
+            if (json.Data?.renewal && lastCheckedRef.current === typed) {
+                showRenewal(json.Data.renewal);
+            }
+
+        } catch (error) {
+            console.error("Error checking for a renewal:", error);
+        }
+    }, [email, mobileNo, host]);
+
+
+    const handleRenewalChoice = useCallback(async (chosenMode) => {
+        setAskingRenewal(true);
+        setRenewalError("");
+
+        try {
+            const response = await fetch(`${host}/user/renewal/request`, {
+                method: "POST",
+                headers: {
+                    "Content-Type": "application/json"
+                },
+                body: JSON.stringify({ token: renewal.token, paymentMode: chosenMode })
+            })
+
+            const json = await response.json();
+
+            if (json.success) {
+                navigate(json.Data.paymentMode === "Online" ? `/payment/${json.Data.paymentToken}` : "/user/home");
+                return;
+            }
+            setRenewalError(json.Error);
+
+        } catch (error) {
+            console.error("Error asking for the renewal:", error);
+            setRenewalError(NETWORK_ERROR);
+        }
+
+        setAskingRenewal(false);
+    }, [host, navigate, renewal]);
+
+
+
     const handleSubmitForm = useCallback(async (e) => {
         e.preventDefault();
 
         setLoading(true);
+        setFormError(null);
 
         const finalBloodGroup = bloodGroup === "other" ? customBloodGroup : bloodGroup;
 
@@ -111,34 +177,55 @@ const Home = () => {
         formData.append("age", age)
         formData.append("bloodGroup", finalBloodGroup)
         formData.append("workoutTime", workoutTime)
+        formData.append("paymentMode", paymentMode)
+
+        const controller = new AbortController();
+        const timeoutId = setTimeout(() => controller.abort(), SUBMIT_TIMEOUT_MS);
 
         try {
             const response = await fetch(`${host}/user/signup`, {
                 method: "POST",
-                body: (formData)
+                body: (formData),
+                signal: controller.signal
             })
-
-            setLoading(false);
 
             const json = await response.json();
 
             if (json.success) {
-                navigate("/user/home");
+                const { paymentMode: savedMode, paymentToken } = json.Data;
+                navigate(savedMode === "Online" ? `/payment/${paymentToken}` : "/user/home");
+                return;
             }
 
+            if (json.Renewal) {
+                showRenewal(json.Renewal);
+            }
             else {
-                setUPhoto("")
-                alert(json.Error);
+                if (json.Field === "address") {
+                    setAddress("");
+                }
+                setFormError({ field: json.Field, message: json.Error });
             }
-
 
         } catch (error) {
-            // Catch any network or unexpected errors
-            console.error("Error fetching the news:", error);
+            // Covers a lost connection, the timeout above and an unreadable response
+            console.error("Error submitting the form:", error);
+            setFormError({ message: NETWORK_ERROR });
+        } finally {
+            clearTimeout(timeoutId);
         }
 
+        setLoading(false);
 
-    }, [uPhoto, fName, email, mobileNo, address, dOB, age, bloodGroup, workoutTime, customBloodGroup, navigate, host]);
+    }, [uPhoto, fName, email, mobileNo, address, dOB, age, bloodGroup, workoutTime, customBloodGroup, paymentMode, navigate, host]);
+
+
+    // The form is hidden while loading, so focus the wrong field once it is back on screen
+    useEffect(() => {
+        if (loading || !formError) return;
+        if (formError.field === "address") addressRef.current.focus();
+        if (formError.field === "email") emailRef.current.focus();
+    }, [loading, formError]);
 
 
     // Counter Call
@@ -186,16 +273,18 @@ const Home = () => {
                                     {uPhoto ? <img src={URL.createObjectURL(uPhoto)} alt="" /> : (
                                         <p>Upload your image</p>
                                     )}
-                                    <input type="file" name='uPhoto' ref={imageUploadRef} accept="image/jpeg" id='uPhoto' onChange={uploadImage} required />
+                                    <input type="file" name='uPhoto' ref={imageUploadRef} accept="image/jpeg" id='uPhoto' onChange={uploadImage} required={!uPhoto} />
                                 </div>
                                 <label htmlFor="fName">Full Name</label>
                                 <input type="text" name='fName' id='fName' value={fName} onChange={(e) => setFName(e.target.value)} required />
                                 <label htmlFor="email">Email</label>
-                                <input type="email" name='email' id='email' value={email} onChange={(e) => setEmail(e.target.value)} placeholder='Enter your correct Email Id' />
+                                <input type="email" name='email' id='email' ref={emailRef} value={email} onChange={(e) => setEmail(e.target.value)} onBlur={checkReturningMember} placeholder='Enter your correct Email Id' required />
+                                {formError?.field === "email" && <p className='formError' role="alert">{formError.message}</p>}
                                 <label htmlFor="mobileNo">Mobile Number</label>
-                                <input type="tel" name='mobileNo' id='mobileNo' value={mobileNo} onChange={handleMobileNoChange} placeholder="No spaces or +91" required minLength={10} />
-                                <label htmlFor="address">Address</label>
-                                <textarea name="address" id="address" rows="4" value={address} onChange={(e) => setAddress(e.target.value)} ></textarea>
+                                <input type="tel" name='mobileNo' id='mobileNo' value={mobileNo} onChange={handleMobileNoChange} onBlur={checkReturningMember} placeholder="No spaces or +91" required minLength={10} />
+                                <label htmlFor="address">Current address</label>
+                                <textarea name="address" id="address" rows="4" ref={addressRef} value={address} onChange={(e) => setAddress(e.target.value)} required ></textarea>
+                                {formError?.field === "address" && <p className='formError' role="alert">{formError.message}</p>}
                                 <div className='adjustWidth'>
                                     <div>
                                         <label htmlFor="dOB">Date Of Birth</label>
@@ -209,7 +298,7 @@ const Home = () => {
                                 <div className='adjustWidth'>
                                     <div>
                                         <label htmlFor="bloodGroup">Blood Group</label>
-                                        <select name="bloodGroup" id="bloodGroup" required onChange={(e) => setBloodGroup(e.target.value)}>
+                                        <select name="bloodGroup" id="bloodGroup" value={bloodGroup} required onChange={(e) => setBloodGroup(e.target.value)}>
                                             <option value="">Blood Group</option>
                                             <option value="A+">A+</option>
                                             <option value="A-">A-</option>
@@ -232,14 +321,27 @@ const Home = () => {
                                         </select>
                                     </div>
                                 </div>
+                                <fieldset className='paymentModeBox'>
+                                    <legend>Payment</legend>
+                                    <label>
+                                        <input type="radio" name="paymentMode" value="Online" checked={paymentMode === "Online"} onChange={(e) => setPaymentMode(e.target.value)} required />
+                                        Pay online (UPI)
+                                    </label>
+                                    <label>
+                                        <input type="radio" name="paymentMode" value="Offline" checked={paymentMode === "Offline"} onChange={(e) => setPaymentMode(e.target.value)} />
+                                        Pay offline (cash at the gym)
+                                    </label>
+                                </fieldset>
                                 <div className='checkBoxDiv'>
-                                    <input type="checkbox" id="readData" name="readData" required />
+                                    <input type="checkbox" id="readData" name="readData" checked={acceptedTerms} onChange={(e) => setAcceptedTerms(e.target.checked)} required />
                                     <label>I have read and agree to the terms of the <span onClick={() => setConditionModal(true)}>Navyug Gym.</span></label>
                                 </div>
+                                {formError && !["address", "email"].includes(formError.field) && <p className='formError' role="alert">{formError.message}</p>}
                                 <button className='formBtn' type="submit" >Submit</button>
                             </form>
                         </div>
                     </div>
+                    {renewal && <RenewalModal renewal={renewal} submitting={askingRenewal} error={renewalError} onChoose={handleRenewalChoice} onClose={() => setRenewal(null)} />}
                     <ConditionsModal conditionModal={conditionModal} setConditionModal={setConditionModal} />
                 </>)
             }

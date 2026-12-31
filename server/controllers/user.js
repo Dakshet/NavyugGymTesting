@@ -4,21 +4,26 @@ const stream = require('stream');
 const jwt = require("jsonwebtoken")
 const JWT_SECURE = process.env.JWT_SECURE;
 const { google } = require("googleapis");
-const fs = require("fs")
-const os = require("os")
-const path = require("path")
 const nodemailer = require("nodemailer")
 const { jsPDF } = require("jspdf");     // Import the jsPDF library
 require("jspdf-autotable"); // Import jsPDF autoTable plugin
 const TOKEN_EXPIRATION = "45m";     // Token will expire in 1 hour (use other formats like '2d', '10m', '365d' as needed
-let success = false;
 const bcrypt = require("bcryptjs")
+const { getMembershipFee, CAMPUS_FEE, NEARBY_FEE } = require("../services/addressPricing");
+const { assertPaymentConfigured, createPaymentToken, verifyPaymentToken, buildPaymentDetails } = require("../services/payment");
+const { getRenewal } = require("../services/renewal");
+const { getIstDateParts, formatSheetDate, parseSheetDate, todayIst, addDays } = require("../services/sheetDates");
+const { COL, LAST_COLUMN, PAYMENT_MODE, PAYMENT_METHOD } = require("../services/userColumns");
 
 
 // Keys 
 const private_key = process.env.PRIVATE_KEY
 const client_email = process.env.CLIENT_EMAIL
 const spreadsheetId = process.env.SPREADSHEETID
+const PHOTO_FOLDER_ID = process.env.DRIVE_PHOTO_FOLDER_ID
+
+// Shown to members in the emails; left out of the text when it is not set
+const GYM_EMAIL = process.env.GYM_EMAIL
 
 
 // Get Auth Here
@@ -61,119 +66,12 @@ async function accessGoogleSheet() {
 }
 
 
-// Access Google Drive Using Local Storage
-async function accessGoogleDrive(image, email) {
-
-    const auth = await getAuth();
-
-    // Obtain an authenticated client
-    const drive = google.drive({ version: "v3", auth })
-
-
-    // // File details
-    const imageFilePath = `./files/${image.filename}`;
-    const imageFileName = `${email}.jpg`;
-    const mimeType = `${image.mimetype}`;   // Adjust the mime type according to your file
-
-
-    // File metadata
-    const fileMetadata = {
-        name: imageFileName
-    }
-
-
-    // File content
-    const media = {
-        mimeType,
-        body: fs.createReadStream(imageFilePath)
-    }
-
-    const uploaderEmail = "dakshghole@gmail.com";
-
-    let imageLinkShree;
-
-    let uploadImage = await drive.files.create(
-        {
-            resource: fileMetadata,
-            media,
-            fields: "id"
-        });
-
-    try {
-        console.log("File uploaded! File ID: ", uploadImage.data.id);
-
-
-        // Set permissions to make the file publicly accessible
-        let setPermission = await drive.permissions.create(
-            {
-                fileId: uploadImage.data.id,
-                requestBody: {
-                    role: "reader",           // or "writer" if the user should have edit permissions
-                    // type: "anyone",
-                    type: "user",             // Grant access to a specific user
-                    emailAddress: uploaderEmail,       // Uploader's email address
-                },
-            });
-
-        if (setPermission.statusText === "OK") {
-
-            // Retrieve the file's web view link
-            const imageLink = await drive.files.get(
-                {
-                    fileId: uploadImage.data.id,
-                    fields: "webViewLink",
-                });
-
-            if (imageLink.statusText === "OK") {
-
-                console.log("File link:", imageLink.data.webViewLink);
-
-                imageLinkShree = imageLink.data.webViewLink;
-            }
-            else {
-                console.error("Error retrieving link:", err);
-            }
-        }
-        else {
-            console.error("Error setting permissions:", error);
-        }
-
-        // Destination folder ID where you want to copy the image
-        const destinationFolderId = "1CeahbvW4dl-X85RYl9BH3ocLAvg3C-DR"
-
-        // Replace with the actual folder ID
-
-        // Create the metadata for the copy
-        const copyMetadata = {
-            parents: [destinationFolderId]
-        }
-
-        let copyImage = await drive.files.copy({
-            fileId: uploadImage.data.id,
-            resource: copyMetadata
-        });
-
-        if (copyImage.statusText === "OK") {
-            console.log("File copied! New File ID:", copyImage.data.id);
-
-            let copyImageId = copyImage.data.id;
-            return { imageLinkShree, copyImageId };
-        }
-        else {
-            console.error("Error copying file: ", error);
-        }
-
-
-    } catch (error) {
-        console.error("Error uploading file:", error);
-    }
-
-}
-
-
-
 // Access Google Drive Using Buffer Storage
 async function uploadToGoogleDrive(fileBuffer, mimeType, fileName) {
+    if (!PHOTO_FOLDER_ID) {
+        throw new Error("DRIVE_PHOTO_FOLDER_ID is not set");
+    }
+
     const auth = await getAuth();
 
     // Obtain an authenticated client
@@ -185,7 +83,7 @@ async function uploadToGoogleDrive(fileBuffer, mimeType, fileName) {
     const response = await drive.files.create({
         resource: {
             name: fileName,
-            parents: ['1HpJ-NI-rzT_HfDStxYcFeh-fTsePfTO5']  // Optional: specify a destination folder
+            parents: [PHOTO_FOLDER_ID]
         },
         media: {
             mimeType: mimeType,
@@ -198,9 +96,8 @@ async function uploadToGoogleDrive(fileBuffer, mimeType, fileName) {
 }
 
 
-
 // Method
-async function createPdf(fullName, fullInfo, amount, userName) {
+async function createPdf(fullName, fullInfo, amount, userName, paymentMethod) {
     // Create a new instance of jsPDF
     const doc = new jsPDF();
 
@@ -270,15 +167,13 @@ async function createPdf(fullName, fullInfo, amount, userName) {
     // const headers = ['Name', 'Email', 'Amount'];
     // const rows = [
     //     [clientData.name, clientData.email, `$${clientData.amount}`]
-    //     // ["Dakshet Ghole", "dakshghole@gmail.com", "2000"]
     // ];
 
     // Add table headers
     const headers = ['    Sr No.', '    Workout Type', '                 Plan Validity', '   Payment Method', ' Amount'];
     const rows = [
-        ["       1", "           Gym", `    ${fullInfo[5]}    To    ${fullInfo[6]}`, "              Cash", `    ${amount}`],
+        ["       1", "           Gym", `    ${fullInfo[5]}    To    ${fullInfo[6]}`, `              ${paymentMethod}`, `    ${amount}`],
         ["", "", "", "              Total", `    ${amount}`]
-        // ["Dakshet Ghole", "dakshghole@gmail.com", "2000"]
     ];
 
 
@@ -305,38 +200,13 @@ async function createPdf(fullName, fullInfo, amount, userName) {
     doc.text(`Received by:  Navyug Gym`, 20, 118);
     doc.text(`Received Signature:  ${userName}`, 20, 128);
 
-    // Save or output the PDF
-    // doc.save("gym-registration-receipt.pdf");
-    const tempDir = os.tmpdir(); // Get temporary directory
-    // Define the file path
-    const outputPath = path.join(tempDir, "gym-registration-receipt.pdf");
-
-    // Save or output the PDF
-    const arrayBuffer = doc.output("arraybuffer");
-
-    // Convert ArrayBuffer to Buffer
-    const buffer = Buffer.from(arrayBuffer);
-
-
-
-    // Save the PDF
-    fs.writeFileSync(outputPath, buffer);
-
-    console.log(`PDF saved at: ${outputPath}`);
-    return outputPath; // Return the file path
-
+    // Returned as a buffer (not a shared temp file) so concurrent approvals can't overwrite each other's receipt.
+    return Buffer.from(doc.output("arraybuffer"));
 }
 
 
-
-
-
-
-
-
-
 // Fetch All Data from sheet 1
-async function sendMails(email, subject, text, secondEmail, attachments) {
+async function sendMails(email, subject, text, attachments) {
     try {
 
         // Create reusable transporter object using the default SMTP transport
@@ -359,7 +229,6 @@ async function sendMails(email, subject, text, secondEmail, attachments) {
                 address: process.env.USER,
             }, // sender address
             // to: "bar@example.com, baz@example.com", // When we have list of receivers and here add gym mail account and our gym account.
-            // to: "dakshsgholedt2000@gmail.com",
             to: `${email}`,
             subject: subject, // Subject line
             text: text,
@@ -368,16 +237,12 @@ async function sendMails(email, subject, text, secondEmail, attachments) {
 
         console.log("Message sent: %s", info.messageId);
 
-
     } catch (error) {
-        console.log("Read data error", error.message);
-        // return res.status(400).json({ Error: error.message });
+        console.error("Send mail error:", error.message);
+        // Callers decide how to surface the failure; swallowing it here made failed mails look sent.
+        throw error;
     }
 }
-
-
-
-
 
 
 // Fetch All Data from sheet 1
@@ -426,155 +291,411 @@ async function fetchAdminData() {
 }
 
 
+// Emails are the re-registration key, so compare and store them in one canonical form
+function normalizeEmail(value) {
+    return String(value ?? "").trim().toLowerCase();
+}
+
+// Best-effort Drive cleanup. The sheet has already been settled by the time this runs,
+// so a failure is logged rather than turned into an error for the caller.
+async function deleteDrivePhoto(fileId) {
+    try {
+        const auth = await getAuth();
+        const drive = google.drive({ version: "v3", auth });
+        await drive.files.delete({ fileId });
+    } catch (error) {
+        console.error("Drive photo delete failed:", error.message);
+    }
+}
+
+function capitalizeFullName(fullName) {
+    return fullName.split(" ").map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(" ");
+}
+
+function findRowByEmail(data, email) {
+    return data.findIndex((row) => row.length > 0 && normalizeEmail(row[COL.EMAIL]) === email);
+}
+
+function findRowByFileId(data, fileId) {
+    return data.findIndex((row) => row.length > 0 && row[COL.FILE_ID] === fileId);
+}
+
+// Returns { Field, Error } for the first problem, or null. The address goes first because it decides the fee.
+function findSignupError({ fName, mobileNo, address, paymentMode }, email, file) {
+    if (!String(address ?? "").trim()) {
+        return { Field: "address", Error: "Please enter your current address." };
+    }
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
+        return { Field: "email", Error: "Please enter a valid email address." };
+    }
+    if (!String(fName ?? "").trim()) {
+        return { Field: "fName", Error: "Please enter your full name." };
+    }
+    if (!/^\d{10}$/.test(mobileNo ?? "")) {
+        return { Field: "mobileNo", Error: "Please enter a 10-digit mobile number." };
+    }
+    if (!Object.values(PAYMENT_MODE).includes(paymentMode)) {
+        return { Field: "paymentMode", Error: "Please choose how you will pay." };
+    }
+    if (!file) {
+        return { Field: "uPhoto", Error: "Please upload your photo." };
+    }
+    return null;
+}
+
+// Ignores case, spacing and punctuation, so retyping the same address still counts as the same
+function isSameAddress(first, second) {
+    const simplify = (address) => String(address ?? "").toLowerCase().replace(/[\s\p{P}]+/gu, " ").trim();
+    return simplify(first) === simplify(second);
+}
+
+// What the renewal popup shows a returning member, or null when the row cannot be renewed.
+// Callers must check that the mobile number matches: the token lets its holder ask for the renewal.
+function buildMemberRenewal(row) {
+    const renewal = getRenewal(row);
+    if (!renewal) return null;
+    return {
+        ...renewal,
+        name: capitalizeFullName(row[COL.NAME]),
+        token: renewal.canRenew ? createPaymentToken(row[COL.FILE_ID]) : null,
+    };
+}
+
+// Answers a signup whose email is already in the sheet. Normally that is refused, but a member whose
+// connection dropped after an online signup was saved gets their payment link again instead of being stuck.
+// Email and mobile must both match, so knowing someone's email alone reveals nothing more. The address must
+// match too: it decides the fee, and the saved application keeps the fee of its own address.
+function respondToExistingEmail(res, row, { mobileNo, address, paymentMode }) {
+    const isRetry = row[COL.PAID] === "No"
+        && row[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE
+        && paymentMode === PAYMENT_MODE.ONLINE
+        && String(row[COL.MOBILE]) === mobileNo
+        && isSameAddress(row[COL.ADDRESS], address);
+
+    if (isRetry) {
+        return res.status(200).json({ success: true, Data: { paymentMode, paymentToken: createPaymentToken(row[COL.FILE_ID]) } })
+    }
+
+    const renewal = String(row[COL.MOBILE]) === mobileNo ? buildMemberRenewal(row) : null;
+    if (renewal) {
+        return res.status(409).json({ success: false, Field: "email", Error: "You are already a member.", Renewal: renewal })
+    }
+    return res.status(409).json({ success: false, Field: "email", Error: "This email is already registered. Please contact the gym to change your details." })
+}
+
 // Create New Gym Member
 async function createUser(req, res) {
+    let newFileId = null;
     try {
-        //Destructure the request 
-        const { fName, email, mobileNo, address, dOB, age, bloodGroup, workoutTime } = req.body;
-
-        let fullName = fName.toLowerCase();
-
-        // Fetch Data
-        let data = await fetchData();
-
-        // Check if email already exists and find the row index
-        let existingUserIndex = -1;
-        if (data.length > 0) {
-            for (let i = 0; i < data.length; i++) {
-                if (data[i].length > 0 && data[i][1] === email) {
-                    existingUserIndex = i;
-                    break;
-                }
-            }
-        }
-
-        // Upload to Google Drive directly using stream
+        const { fName, mobileNo, address, dOB, age, bloodGroup, workoutTime, paymentMode } = req.body;
+        const email = normalizeEmail(req.body.email);
         const file = req.file;
 
-        // If user exists, delete old image from Google Drive before uploading new one
-        if (existingUserIndex !== -1 && data[existingUserIndex][4]) {
-            try {
-                const auth = await getAuth();
-                const drive = google.drive({ version: "v3", auth });
-                await drive.files.delete({ fileId: data[existingUserIndex][4] });
-                console.log("Old image deleted from Google Drive");
-            } catch (error) {
-                console.log("Error deleting old image:", error.message);
-            }
+        const signupError = findSignupError(req.body, email, file);
+        if (signupError) {
+            return res.status(400).json({ success: false, ...signupError })
+        }
+
+        const currentData = await fetchData();
+        const existingRow = currentData[findRowByEmail(currentData, email)];
+        if (existingRow) {
+            return respondToExistingEmail(res, existingRow, req.body);
+        }
+
+        if (paymentMode === PAYMENT_MODE.ONLINE) {
+            assertPaymentConfigured();
         }
 
         const driveResponse = await uploadToGoogleDrive(file.buffer, file.mimetype, `${email}.jpg`);
+        newFileId = driveResponse.id;
 
-        // const imageLinkShree = driveResponse.webViewLink;
-        const copyImageId = driveResponse.id;
-
-
-        // // Add Date
-        // const currentDate = new Date();
-
-        // // Get individual components:
-        // const year = currentDate.getFullYear();
-        // const month = currentDate.getMonth() + 1; // Months are 0-indexed
-        // const day = currentDate.getDate();
-
-        // // Format the date:
-        // const formattedDate
-        //     = `${day.toString().padStart(2, '0')}-${month.toString().padStart(2, '0')}-${year}`;
-
-
-        // // After 1 year
-        // const currentbDate = new Date();
-        // currentbDate.setFullYear(currentbDate.getFullYear() + 1);
-        // const afterYear = currentbDate.getFullYear();
-        // const afterMonth = currentbDate.getMonth() + 1; // Months are 0-indexed
-        // const afterDay = currentbDate.getDate();
-        // const afterOneYearDate = `${afterDay.toString().padStart(2, '0')}-${afterMonth.toString().padStart(2, '0')}-${afterYear}`;
-
-
-        // Function to get current date in IST
-        function getIndianDate(offsetInMinutes = 330) {
-            const currentDate = new Date();
-            const indianDate = new Date(currentDate.getTime() + offsetInMinutes * 60 * 1000); // Offset in minutes
-            return indianDate;
+        // The upload takes seconds, so read again: the email or the empty row may have been taken meanwhile
+        const data = await fetchData();
+        const newlyAddedRow = data[findRowByEmail(data, email)];
+        if (newlyAddedRow) {
+            await deleteDrivePhoto(newFileId);
+            newFileId = null;
+            return respondToExistingEmail(res, newlyAddedRow, req.body);
         }
 
-        // Get current date in IST
-        const currentDate = getIndianDate();
+        const { year, month, day } = getIstDateParts();
+        const startDate = formatSheetDate({ year, month, day });
 
-        // Format current date in DD-MM-YYYY format
-        const year = currentDate.getFullYear();
-        const month = currentDate.getMonth() + 1; // Months are 0-indexed
-        const day = currentDate.getDate();
-
-        const formattedDate = `${day.toString().padStart(2, '0')}-${month.toString().padStart(2, '0')}-${year}`;
-        // console.log("Current Date (IST):", formattedDate);
-
-        // After 1 year in IST
-        const afterOneYearDateObject = getIndianDate();
-        afterOneYearDateObject.setFullYear(afterOneYearDateObject.getFullYear() + 1);
-
-        const afterYear = afterOneYearDateObject.getFullYear();
-        const afterMonth = afterOneYearDateObject.getMonth() + 1;
-        const afterDay = afterOneYearDateObject.getDate();
-
-        const afterOneYearDate = `${afterDay.toString().padStart(2, '0')}-${afterMonth.toString().padStart(2, '0')}-${afterYear}`;
-        // console.log("Date After 1 Year (IST):", afterOneYearDate);
-
-
+        // One year later; Date.UTC rolls 29-Feb forward the same way setFullYear did
+        const oneYearLater = new Date(Date.UTC(year + 1, month - 1, day));
+        const endDate = formatSheetDate({
+            year: oneYearLater.getUTCFullYear(),
+            month: oneYearLater.getUTCMonth() + 1,
+            day: oneYearLater.getUTCDate(),
+        });
 
         const sheets = await accessGoogleSheet();
-        const auth = await getAuth();
-        let response;
+        // Columns A..T. R (payment method) and S (payment date) are filled on approval, T (renewal request) by a renewal.
+        const rowValues = [[
+            fName.trim().toLowerCase(), email, mobileNo, address, newFileId, startDate, endDate, dOB, age, bloodGroup, workoutTime,
+            "No", getMembershipFee(address), "", "No", "No", paymentMode, "", "", "",
+        ]];
 
-        // If user exists, update the existing row with new data
-        if (existingUserIndex !== -1) {
-            // Update existing user row with new data and reset payment fields
-            response = await sheets.spreadsheets.values.update({
+        const emptyIndex = data.findIndex((row) => row.length === 0);
+        if (emptyIndex !== -1) {
+            await sheets.spreadsheets.values.update({
                 spreadsheetId,
-                range: `UserData!A${existingUserIndex + 2}`,
+                range: `UserData!A${emptyIndex + 2}`,
                 valueInputOption: "USER_ENTERED",
-                resource: { values: [[fullName, email, mobileNo, address, copyImageId, formattedDate, afterOneYearDate, dOB, age, bloodGroup, workoutTime, "No", "", "", "No", "No"]] }
+                resource: { values: rowValues }
             })
-        } else {
-            // Checking empty rows for new user
-            let emptyIndex = 0;
-
-            for (let i = 0; i < data.length; i++) {
-                if (data[i].length === 0) {
-                    emptyIndex = i + 1;
-                    break;
-                }
-            }
-
-            //Store user data in the database
-            if (emptyIndex !== 0) {
-                emptyIndex -= 1;
-                response = await sheets.spreadsheets.values.update({
-                    spreadsheetId,
-                    range: `UserData!A${emptyIndex + 2}`,
-                    valueInputOption: "USER_ENTERED",
-                    resource: { values: [[fullName, email, mobileNo, address, copyImageId, formattedDate, afterOneYearDate, dOB, age, bloodGroup, workoutTime, "No", "", "", "No", "No"]] }
-                })
-            }
-            else {
-                response = await sheets.spreadsheets.values.append({
-                    auth,
-                    spreadsheetId,
-                    range: "UserData",  //Specify the start cell
-                    valueInputOption: "USER_ENTERED",
-                    resource: { values: [[fullName, email, mobileNo, address, copyImageId, formattedDate, afterOneYearDate, dOB, age, bloodGroup, workoutTime, "No", "", "", "No", "No"]] }
-                })
-            }
+        }
+        else {
+            await sheets.spreadsheets.values.append({
+                spreadsheetId,
+                range: "UserData",  //Specify the start cell
+                valueInputOption: "USER_ENTERED",
+                resource: { values: rowValues }
+            })
         }
 
-        success = true;
-        return res.status(200).json({ success, Result: response })
+        const Data = { paymentMode };
+        if (paymentMode === PAYMENT_MODE.ONLINE) {
+            Data.paymentToken = createPaymentToken(newFileId);
+        }
+        return res.status(200).json({ success: true, Data })
 
 
     } catch (error) {
-        console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        console.error(error.message);
+        // Upload succeeded but the sheet did not take it: drop the new photo so Drive has no orphan
+        if (newFileId) {
+            await deleteDrivePhoto(newFileId);
+        }
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// Payment page data. Public: the signed token identifies the application and the amount comes from the sheet.
+async function fetchPaymentDetails(req, res) {
+    try {
+        const fileId = verifyPaymentToken(req.params.token);
+        if (!fileId) {
+            return res.status(401).json({ success: false, Error: "This payment link is invalid or has expired." })
+        }
+
+        const data = await fetchData();
+        const row = data[findRowByFileId(data, fileId)];
+        if (!row) {
+            return res.status(404).json({ success: false, Error: "This application no longer exists. Please fill the form again." })
+        }
+
+        const name = capitalizeFullName(row[COL.NAME]);
+        const renewal = getRenewal(row);
+        if (row[COL.PAID] === "Yes" && !renewal?.isRequested) {
+            return res.status(200).json({ success: true, Data: { status: "accepted", name } })
+        }
+
+        const amount = renewal ? renewal.amount : Number(row[COL.AMOUNT]);
+        if (!(amount > 0)) {
+            throw new Error("Stored amount is missing or invalid");
+        }
+
+        const details = await buildPaymentDetails(amount, name, Boolean(renewal));
+        return res.status(200).json({ success: true, Data: { status: "pending", name, ...details } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+
+// The renewal popup asks this as soon as the email and mobile are typed. Public, so it answers only
+// when both belong to the same approved member; every other case looks the same as "not a member".
+async function checkRenewal(req, res) {
+    try {
+        const email = normalizeEmail(req.body.email);
+        const mobileNo = String(req.body.mobileNo ?? "");
+
+        const data = await fetchData();
+        const row = data[findRowByEmail(data, email)];
+        const isSameMember = row !== undefined && String(row[COL.MOBILE]) === mobileNo;
+
+        return res.status(200).json({ success: true, Data: { renewal: isSameMember ? buildMemberRenewal(row) : null } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// The member asks to renew. Only the request date (T) and the payment choice (Q) are saved here:
+// the membership dates change when the admin approves.
+async function requestRenewal(req, res) {
+    try {
+        const { token, paymentMode } = req.body;
+
+        const fileId = verifyPaymentToken(token);
+        if (!fileId) {
+            return res.status(401).json({ success: false, Error: "This renewal has expired. Please enter your details again." })
+        }
+        if (!Object.values(PAYMENT_MODE).includes(paymentMode)) {
+            return res.status(400).json({ success: false, Error: "Please choose how you will pay." })
+        }
+        if (paymentMode === PAYMENT_MODE.ONLINE) {
+            assertPaymentConfigured();
+        }
+
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, fileId);
+        if (rowIndex === -1) {
+            return res.status(404).json({ success: false, Error: "This membership no longer exists. Please fill the form again." })
+        }
+
+        const renewal = getRenewal(data[rowIndex]);
+        if (!renewal?.canRenew) {
+            return res.status(409).json({ success: false, Error: "This membership cannot be renewed yet." })
+        }
+
+        const sheetRow = rowIndex + 2;
+        // A second request keeps the first date, because that date decides the new start
+        const requestDate = renewal.requestedOn ?? formatSheetDate(getIstDateParts());
+        const sheets = await accessGoogleSheet();
+        await sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            resource: {
+                valueInputOption: "USER_ENTERED",
+                data: [
+                    { range: `UserData!Q${sheetRow}`, values: [[paymentMode]] },
+                    { range: `UserData!${LAST_COLUMN}${sheetRow}`, values: [[requestDate]] },
+                ],
+            },
+        });
+
+        return res.status(200).json({ success: true, Data: { paymentMode, paymentToken: createPaymentToken(fileId) } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// Renewal details for the admin's member popup, with the QR for someone paying at the gym
+async function fetchRenewal(req, res) {
+    try {
+        const data = await fetchData();
+        const row = data[findRowByFileId(data, req.params.id)];
+        const renewal = row ? getRenewal(row) : null;
+        if (!renewal) {
+            return res.status(404).json({ success: false, Error: "Member not found!" })
+        }
+
+        const qrCode = renewal.canRenew
+            ? (await buildPaymentDetails(renewal.amount, capitalizeFullName(row[COL.NAME]), true)).qrCode
+            : null;
+        return res.status(200).json({ success: true, Data: { ...renewal, qrCode } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// The admin has received the money: move the dates on by a year and send the receipt.
+async function renewMembership(req, res) {
+    try {
+        const { paymentMethod, endDate } = req.body;
+
+        // 422, because the frontend treats 400 on an admin route as an expired login
+        if (!Object.values(PAYMENT_METHOD).includes(paymentMethod)) {
+            return res.status(422).json({ success: false, Error: "Please choose UPI or Cash." })
+        }
+
+        const adminData = await fetchAdminData();
+        const userName = adminData.find((row) => row[2] === req.user.id)?.[0];
+
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, req.params.id);
+        const row = data[rowIndex];
+        const renewal = row ? getRenewal(row) : null;
+        if (!renewal) {
+            return res.status(404).json({ success: false, Error: "Member not found!" })
+        }
+        // The end date the admin was looking at. A different one means somebody has already renewed this member.
+        if (renewal.endDate !== endDate) {
+            return res.status(409).json({ success: false, Error: `This member is already renewed till ${renewal.endDate}.` })
+        }
+        if (!renewal.canRenew) {
+            return res.status(409).json({ success: false, Error: `This member can renew from ${renewal.opensOn}.` })
+        }
+
+        const { newStart, newEnd, amount } = renewal;
+        const paymentMode = paymentMethod === PAYMENT_METHOD.UPI ? PAYMENT_MODE.ONLINE : PAYMENT_MODE.OFFLINE;
+        const paymentDate = formatSheetDate(getIstDateParts());
+        const sheetRow = rowIndex + 2;
+        const sheets = await accessGoogleSheet();
+        // One request for both ranges, so a member can never be half renewed.
+        // M..T: O and P go back to "No" so next year's reminders are sent, and T is emptied.
+        await sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            resource: {
+                valueInputOption: "USER_ENTERED",
+                data: [
+                    { range: `UserData!F${sheetRow}`, values: [[newStart, newEnd]] },
+                    { range: `UserData!M${sheetRow}`, values: [[amount, userName, "No", "No", paymentMode, paymentMethod, paymentDate, ""]] },
+                ],
+            },
+        });
+
+        const renewedRow = [
+            ...row.slice(0, COL.START_DATE), newStart, newEnd, ...row.slice(COL.END_DATE + 1, COL.AMOUNT),
+            String(amount), userName, "No", "No", paymentMode, paymentMethod, paymentDate,
+        ];
+
+        let isReceiptSent = true;
+        try {
+            const fullName = capitalizeFullName(row[COL.NAME]);
+            const content = await createPdf(fullName, renewedRow, amount, userName, paymentMethod);
+            const { subject, text } = buildRenewedMail(fullName.split(" ")[0], newStart, newEnd);
+            await sendMails(row[COL.EMAIL], subject, text, [{ filename: "gym-renewal-receipt.pdf", content, contentType: "application/pdf" }]);
+        } catch (error) {
+            // The renewal is already saved in the sheet; tell the admin the receipt did not go out
+            console.error("Renewal receipt failed:", error.message);
+            isReceiptSent = false;
+        }
+
+        return res.status(200).json({ success: true, Data: { member: renewedRow, newEnd, isReceiptSent } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// "Not paid": forgets the request. The member and the membership dates stay as they are.
+async function cancelRenewalRequest(req, res) {
+    try {
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, req.params.id);
+        if (rowIndex === -1 || !getRenewal(data[rowIndex])?.isRequested) {
+            return res.status(404).json({ success: false, Error: "This renewal request no longer exists." })
+        }
+
+        const sheets = await accessGoogleSheet();
+        await sheets.spreadsheets.values.update({
+            spreadsheetId,
+            range: `UserData!${LAST_COLUMN}${rowIndex + 2}`,
+            valueInputOption: "USER_ENTERED",
+            resource: { values: [[""]] }
+        });
+
+        return res.status(200).json({ success: true, Data: "Renewal request removed." })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -612,8 +733,7 @@ async function loginAdmin(req, res) {
         }
         else {
             isMobileNoVerify = false;
-            success = false;
-            return res.status(400).json({ success, Error: "User not found!" })
+            return res.status(400).json({ success: false, Error: "User not found!" })
         }
 
 
@@ -630,57 +750,35 @@ async function loginAdmin(req, res) {
             const token = jwt.sign(payload, JWT_SECURE, { expiresIn: TOKEN_EXPIRATION });
 
             //Final
-            success = true;
-            return res.status(201).json({ success, token })
+            return res.status(201).json({ success: true, token })
         }
         else {
             isPasswordVerify = false;
-            success = false;
-            return res.status(400).json({ success, Error: "Passwords doesn't match!" })
+            return res.status(400).json({ success: false, Error: "Passwords doesn't match!" })
         }
 
 
     } catch (error) {
         console.log(error.message);
-        success = false;
         return res.status(500).json({ Error: "Internal Serval Error Occured!" })
     }
 }
 
 
-// Fetch Fees pending data
+// Applications and renewals that wait for the admin
 async function fetchFeesPendingData(req, res) {
     try {
+        const data = await fetchData();
 
-        let dataArray = [];
-        let data = await fetchData();
+        // Renewals first: they are few, and their old start dates would sort them to the bottom
+        const renewals = data.filter((row) => getRenewal(row)?.isRequested);
+        const applications = sortByStartDateDesc(data.filter((row) => row[COL.PAID] === "No"));
 
-
-        for (let j = 0; j < data.length; j++) {
-
-            if (data[j][11] === "No") {
-                // console.log(data[j])
-                dataArray.push(data[j]);
-            }
-        }
-
-        // Sort in descending order (youngest first)
-        dataArray.sort((a, b) => {
-            const dateA = new Date(a[5].split('-').reverse().join('-'));
-            const dateB = new Date(b[5].split('-').reverse().join('-'));
-            return dateB - dateA;
-        });
-
-
-        success = true;
-        return res.status(200).json({ success, Data: dataArray })
-
-
+        return res.status(200).json({ success: true, Data: [...renewals, ...applications] })
 
     } catch (error) {
-        console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -708,265 +806,290 @@ async function searchUser(req, res) {
         }
 
         if (dataArray.length !== 0) {
-            success = true;
-            return res.status(200).json({ success, Data: dataArray })
+            return res.status(200).json({ success: true, Data: dataArray })
         }
         else {
-            success = true;
-            return res.status(200).json({ success, Data: "User is not found!" })
+            return res.status(200).json({ success: true, Data: "User is not found!" })
 
         }
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
 
-// Fetch data those are between before 5 days and end date 
-async function feesDeadlineData(req, res) {
-    try {
+const REMINDER_DAYS_BEFORE_EXPIRY = 5;
+const PURGE_GRACE_DAYS = 5;
+const UNPAID_KEEP_DAYS = 7;
+const COL_FLAG_FIVE_DAY = "O";
+const COL_FLAG_EXPIRY_DAY = "P";
 
-        // Add Date
-        const currentDate = new Date();
+// Newest start date first
+function sortByStartDateDesc(rows) {
+    return rows.sort((a, b) => {
+        const dateA = new Date(a[5].split('-').reverse().join('-'));
+        const dateB = new Date(b[5].split('-').reverse().join('-'));
+        return dateB - dateA;
+    });
+}
 
-        // Get individual components:
-        const year = currentDate.getFullYear();
-        const month = currentDate.getMonth() + 1; // Months are 0-indexed
-        const day = currentDate.getDate();
+function capitalizeFirstName(fullName) {
+    const first = fullName.split(" ")[0];
+    return first.charAt(0).toUpperCase() + first.slice(1);
+}
 
-
-        // Fetch Data
-        let data = await fetchData();
-        let deadlineUserData = [];
-        let firstName;
-        const sheets = await accessGoogleSheet();
-        let response;
-
-
-        for (let item = 0; item < data.length; item++) {
-
-            if (data[item].length !== 0) {
-
-                let endDeadlineDate = data[item][6];
-                const [endDay, endMonth, endYear] = endDeadlineDate.split("-").map(Number);
-
-                endDeadlineDate = new Date(endYear, endMonth - 1, endDay)
-
-                let previousDeadlineDate = new Date(endDeadlineDate);
-                previousDeadlineDate.setDate(endDeadlineDate.getDate() - 5);
-
-
-                let currentDate = new Date(year, month - 1, day)
-
-
-                if (
-                    previousDeadlineDate.getTime() <= currentDate.getTime() &&
-                    currentDate.getTime() <= endDeadlineDate.getTime()
-                ) {
-                    deadlineUserData.push(data[item]);
-                }
-
-                if (previousDeadlineDate.getTime() === currentDate.getTime()) {
-
-                    // Add Our Logic Here To store in the database i.e. YES
-                    if (data[item][14] === "No") {
-                        response = await sheets.spreadsheets.values.update({
-                            spreadsheetId,
-                            range: `UserData!O${item + 2}`,
-                            valueInputOption: "USER_ENTERED",
-                            resource: { values: [["Yes"]] }
-                        })
-
-                        firstName = data[item][0].split(" ")[0].charAt(0).toUpperCase() + data[item][0].split(" ")[0].slice(1);
-
-                        await sendMailData("beforeFiveDays", data[item][1], firstName, data[item][6])
-
-                    }
-                }
-
-                else if (currentDate.getTime() === endDeadlineDate.getTime()) {
-
-                    // Add Our Logic Here To store in the database i.e. YES
-                    if (data[item][15] === "No") {
-                        response = await sheets.spreadsheets.values.update({
-                            spreadsheetId,
-                            range: `UserData!P${item + 2}`,
-                            valueInputOption: "USER_ENTERED",
-                            resource: { values: [["Yes"]] }
-                        })
-
-                        firstName = data[item][0].split(" ")[0].charAt(0).toUpperCase() + data[item][0].split(" ")[0].slice(1);
-
-                        await sendMailData("endSubscription", data[item][1], firstName, data[item][6])
-
-                    }
-
-                }
-            }
-        }
-
-
-        async function sendMailData(mailType, email, firstName, date) {
-
-            let subject;
-            let text;
-
-            if (mailType === "beforeFiveDays") {
-                subject = `Reminder: Your Subscription Will Expire in 5 Days`;
-                text = `
-Dear ${firstName},
-    
-We hope this message finds you well! This is a friendly reminder that your subscription with Navyug Gym will expire in 5 days, on ${date}.
-    
-We encourage you to renew your membership to continue enjoying our facilities, and the support of our dedicated team to help you reach your fitness goals.
-    
-How to Renew Your Membership:
-    - Visit Us at the Front Desk - Our team will be happy to assist you with the renewal process.
-    - Contact Us: If you have any questions, please reach out to us via email at navyuggym@gmail.com or contact our team directly:
+const CONTACT_LINES = `If you have any questions, please ${GYM_EMAIL ? `email us at ${GYM_EMAIL} or ` : ""}contact our team directly:
                         - Mahesh Wagh: +91 8291616435
                         - Suresh Tambe: +91 9870216612
-                        - Santosh Mahaprolkar: +91 9969087553
-                
+                        - Santosh Mahaprolkar: +91 9969087553`;
+
+const HOW_TO_RENEW = `How to Renew Your Membership:
+    - Online: Open www.navyuggym.in and enter the same email and mobile number you joined with. Your renewal opens there, with the new dates and the fee. You do not need to fill the full form again.
+    - At the gym: Visit the front desk and our team will renew it for you.
+
+${CONTACT_LINES}`;
+
+function buildReminderMail(mailType, firstName, date) {
+    if (mailType === "beforeFiveDays") {
+        return {
+            subject: `Reminder: Your Subscription Will Expire in 5 Days`,
+            text: `
+Dear ${firstName},
+
+We hope this message finds you well! This is a friendly reminder that your subscription with Navyug Gym will expire in 5 days, on ${date}.
+
+We encourage you to renew your membership to continue enjoying our facilities, and the support of our dedicated team to help you reach your fitness goals.
+
+${HOW_TO_RENEW}
+
 We appreciate your commitment to fitness and look forward to supporting you on your journey at Navyug Gym. Don’t hesitate to reach out if you have any questions or need assistance.
-    
+
 Thank you for being a valued member of our gym family!
-    
+
 Warm regards,
 The Navyug Gym Team
             `
-            }
+        };
+    }
 
-            else if (mailType === "endSubscription") {
-                subject = `Important: Your Navyug Gym Subscription Ends Today`;
-                text = `
+    return {
+        subject: `Important: Your Navyug Gym Subscription Ends Today`,
+        text: `
 Dear ${firstName},
-        
-We hope you're doing well! We wanted to remind you that your subscription with Navyug Gym is set to expire today, ${date}.
-        
-To continue enjoying uninterrupted access to our facilities, and support, we encourage you to renew your membership as soon as possible.
-        
-How to Renew Your Membership:
-    - Visit Us at the Front Desk - Our team will be happy to assist you with the renewal process.
-    - Contact Us: If you have any questions, please reach out to us via email at navyuggym@gmail.com or contact our team directly:
-                        - Mahesh Wagh: +91 8291616435
-                        - Suresh Tambe: +91 9870216612
-                        - Santosh Mahaprolkar: +91 9969087553'
 
-To renew your subscription online, please visit our website at [www.navyuggym.in] and fill out the form provided.                      
-                    
+We hope you're doing well! We wanted to remind you that your subscription with Navyug Gym is set to expire today, ${date}.
+
+To continue enjoying uninterrupted access to our facilities, and support, we encourage you to renew your membership as soon as possible.
+
+${HOW_TO_RENEW}
+
 We appreciate your commitment to fitness and look forward to supporting you on your journey at Navyug Gym. Don’t hesitate to reach out if you have any questions or need assistance.
-        
+
 Thank you for being a valued member of our gym family!
-        
+
 Warm regards,
 The Navyug Gym Team
                 `
-            }
-
-            await sendMails(email, subject, text)
-
-        }
+    };
+}
 
 
-        // Sort in Decending order (youngest first)
-        deadlineUserData.sort((a, b) => {
-            const dateA = new Date(a[5].split('-').reverse().join('-'));
-            const dateB = new Date(b[5].split('-').reverse().join('-'));
-            return dateB - dateA;
+function buildRenewedMail(firstName, startDate, endDate) {
+    return {
+        subject: "Your Navyug Gym Membership is Renewed",
+        text: `
+Dear ${firstName},
+
+Thank you for staying with us. Your Navyug Gym membership is renewed from ${startDate} to ${endDate}.
+
+Your receipt is attached to this email.
+
+${CONTACT_LINES}
+
+Best regards,
+Navyug Gym Team
+        `
+    };
+}
+
+
+// Members inside the reminder window (5 days before expiry .. expiry day). Read-only.
+async function feesDeadlineData(req, res) {
+    try {
+        const data = await fetchData();
+        const currentDate = todayIst();
+
+        const deadlineUserData = data.filter((row) => {
+            if (row.length === 0) return false;
+            const endDate = parseSheetDate(row[6]);
+            if (!endDate) return false;
+            const windowStart = addDays(endDate, -REMINDER_DAYS_BEFORE_EXPIRY);
+            return windowStart.getTime() <= currentDate.getTime() && currentDate.getTime() <= endDate.getTime();
         });
 
-        success = true;
-        return res.status(200).json({ success, Data: deadlineUserData })
-
+        return res.status(200).json({ success: true, Data: sortByStartDateDesc(deadlineUserData) })
 
     } catch (error) {
-        console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
 
-
-// Fetch data those are between before 5 days and end date and also delete when data date is exceed the current date.
+// Expired members still inside the grace period. Read-only; removal is done by purgeOldRows.
 async function feesSubscriptionEndData(req, res) {
     try {
+        const data = await fetchData();
+        const currentDate = todayIst();
 
-        // Add Date
-        const currentDate = new Date();
-
-        // Get individual components:
-        const year = currentDate.getFullYear();
-        const month = currentDate.getMonth() + 1; // Months are 0-indexed
-        const day = currentDate.getDate();
-
-
-        // Fetch Data
-        let data = await fetchData();
-        let deadlineUserData = [];
-        const sheets = await accessGoogleSheet();
-        const auth = await getAuth();
-
-        // Obtain an authenticated client
-        const drive = google.drive({ version: "v3", auth })
-
-
-        for (let item = 0; item < data.length; item++) {
-
-            if (data[item].length !== 0) {
-
-                let previousEndDeadlineDate = data[item][6];
-                const [endDay, endMonth, endYear] = previousEndDeadlineDate.split("-").map(Number);
-
-                previousEndDeadlineDate = new Date(endYear, endMonth - 1, endDay)
-
-                let endSubDeadlineDate = new Date(previousEndDeadlineDate);
-                endSubDeadlineDate.setDate(endSubDeadlineDate.getDate() + 15);
-
-
-                let currentDate = new Date(year, month - 1, day)
-
-                if (previousEndDeadlineDate.getTime() < currentDate.getTime() && currentDate.getTime() <= endSubDeadlineDate.getTime()) {
-                    deadlineUserData.push(data[item]);
-                }
-                else if (endSubDeadlineDate.getTime() < currentDate.getTime()) {
-
-                    try {
-                        responseDrive = drive.files.delete(
-                            {
-                                fileId: data[item][4],
-                            })
-                        response = await sheets.spreadsheets.values.clear({
-                            spreadsheetId,
-                            range: `UserData!A${item + 2}:Q${item + 2}`,
-                        })
-
-                    } catch (error) {
-                        console.log("Error during Deleting: ", error)
-                    }
-                }
-            }
-
-        }
-
-        // Sort in Decending order (youngest first)
-        deadlineUserData.sort((a, b) => {
-            const dateA = new Date(a[5].split('-').reverse().join('-'));
-            const dateB = new Date(b[5].split('-').reverse().join('-'));
-            return dateB - dateA;
+        const expiredUserData = data.filter((row) => {
+            if (row.length === 0) return false;
+            const endDate = parseSheetDate(row[6]);
+            if (!endDate) return false;
+            const graceEnd = addDays(endDate, PURGE_GRACE_DAYS);
+            return endDate.getTime() < currentDate.getTime() && currentDate.getTime() <= graceEnd.getTime();
         });
 
-        success = true;
-        return res.status(200).json({ success, Data: deadlineUserData })
-
+        return res.status(200).json({ success: true, Data: sortByStartDateDesc(expiredUserData) })
 
     } catch (error) {
-        console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
+    }
+}
+
+
+// Sends the 5-day and expiry-day reminders. The flag is written only after the mail is accepted,
+// so a failed mail is retried on the next run and a sent mail is never repeated.
+async function sendExpiryReminders() {
+    const data = await fetchData();
+    const sheets = await accessGoogleSheet();
+    const currentDate = todayIst();
+    const result = { sent: 0, failed: 0 };
+
+    for (let item = 0; item < data.length; item++) {
+        const row = data[item];
+        if (row.length === 0 || row[COL.PAID] !== "Yes") continue;
+        // Already asked to renew: only the admin's approval is missing
+        if (getRenewal(row, currentDate)?.isRequested) continue;
+
+        const endDate = parseSheetDate(row[6]);
+        if (!endDate) {
+            console.error(`Sheet row ${item + 2} has an unreadable end date; no reminder sent`);
+            continue;
+        }
+        const fiveDayDate = addDays(endDate, -REMINDER_DAYS_BEFORE_EXPIRY);
+
+        let mailType;
+        let flagColumn;
+        if (fiveDayDate.getTime() === currentDate.getTime() && row[14] === "No") {
+            mailType = "beforeFiveDays";
+            flagColumn = COL_FLAG_FIVE_DAY;
+        }
+        else if (endDate.getTime() === currentDate.getTime() && row[15] === "No") {
+            mailType = "endSubscription";
+            flagColumn = COL_FLAG_EXPIRY_DAY;
+        }
+        else {
+            continue;
+        }
+
+        try {
+            const { subject, text } = buildReminderMail(mailType, capitalizeFirstName(row[0]), row[6]);
+            await sendMails(row[1], subject, text);
+            await sheets.spreadsheets.values.update({
+                spreadsheetId,
+                range: `UserData!${flagColumn}${item + 2}`,
+                valueInputOption: "USER_ENTERED",
+                resource: { values: [["Yes"]] }
+            });
+            result.sent++;
+        } catch (error) {
+            result.failed++;
+            console.error(`Reminder (${mailType}) failed for sheet row ${item + 2}:`, error.message);
+        }
+    }
+
+    return result;
+}
+
+
+// Why this row should be removed today, or null to keep it. An unreadable date always keeps the row.
+function getPurgeReason(row, currentDate) {
+    if (row.length === 0) return null;
+
+    const isOlderThan = (value, days) => {
+        const date = parseSheetDate(value);
+        return date !== null && addDays(date, days).getTime() < currentDate.getTime();
+    };
+
+    if (row[COL.PAID] === "No" && isOlderThan(row[COL.START_DATE], UNPAID_KEEP_DAYS)) {
+        return `unpaid since ${row[COL.START_DATE]}`;
+    }
+    // Someone who has asked to renew may have paid already
+    if (getRenewal(row, currentDate)?.isRequested) return null;
+    if (isOlderThan(row[COL.END_DATE], PURGE_GRACE_DAYS)) {
+        return `membership expired on ${row[COL.END_DATE]}`;
+    }
+    return null;
+}
+
+// Clears rows (and deletes photos) for unpaid applications and long-expired members.
+async function purgeOldRows() {
+    const data = await fetchData();
+    const sheets = await accessGoogleSheet();
+    const auth = await getAuth();
+    const drive = google.drive({ version: "v3", auth })
+    const currentDate = todayIst();
+    const result = { removed: 0, failed: 0 };
+
+    for (let item = 0; item < data.length; item++) {
+        if (!getPurgeReason(data[item], currentDate)) continue;
+
+        const fileId = data[item][COL.FILE_ID];
+        const range = `UserData!A${item + 2}:${LAST_COLUMN}${item + 2}`;
+
+        try {
+            // An admin may have approved or replaced this row since the list was read
+            const latest = await sheets.spreadsheets.values.get({ spreadsheetId, range });
+            const row = latest.data.values?.[0] ?? [];
+            const reason = getPurgeReason(row, currentDate);
+            if (!reason || row[COL.FILE_ID] !== fileId) continue;
+
+            try {
+                await drive.files.delete({ fileId });
+            } catch (error) {
+                // Already gone from Drive is fine; anything else keeps the row so the next run retries
+                if (Number(error.code) !== 404) throw error;
+            }
+            await sheets.spreadsheets.values.clear({ spreadsheetId, range });
+            result.removed++;
+            console.log(`Automatic cleanup: removed sheet row ${item + 2} (${row[COL.NAME]}), ${reason}`);
+        } catch (error) {
+            result.failed++;
+            console.error(`Purge failed for sheet row ${item + 2}:`, error.message);
+        }
+    }
+
+    return result;
+}
+
+
+// Scheduled entry point (Vercel cron, see vercel.json). Replaces the mail/delete side effects
+// that used to run whenever an admin opened the expiry pages.
+async function runDailyMaintenance(req, res) {
+    try {
+        const reminders = await sendExpiryReminders();
+        const purge = await purgeOldRows();
+        const hasFailures = reminders.failed > 0 || purge.failed > 0;
+
+        return res.status(hasFailures ? 500 : 200).json({ success: !hasFailures, Data: { reminders, purge } })
+
+    } catch (error) {
+        console.error(error.message);
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -975,58 +1098,53 @@ async function feesSubscriptionEndData(req, res) {
 async function acceptFeesPayment(req, res) {
     try {
 
-        const { amount } = req.body;
         const userId = req.user.id;
         const fileId = req.params.id;
 
-        let data = await fetchData();
-        let adminData = await fetchAdminData();
-        let userName;
-        let firstName;
-        let fullInfo;
+        const adminData = await fetchAdminData();
+        const admin = adminData.find((row) => row[2] === userId);
+        const userName = admin?.[0];
 
-
-        //Validate the User
-        for (let i = 0; i < adminData.length; i++) {
-
-            // Admin Verification
-            if (adminData[i][2] === userId) {
-                userName = adminData[i][0]
-                break;
-            }
+        const data = await fetchData();
+        const rowIndex = findRowByFileId(data, fileId);
+        if (rowIndex === -1) {
+            return res.status(404).json({ success: false, Error: "Member not found!" })
         }
 
+        const fullInfo = data[rowIndex];
+        if (fullInfo[COL.PAID] === "Yes") {
+            return res.status(409).json({ success: false, Error: "This member is already approved." })
+        }
+
+        // Applications saved before the fee was stored at signup have no amount, so work it out from the address
+        const storedAmount = Number(fullInfo[COL.AMOUNT]);
+        const amount = [CAMPUS_FEE, NEARBY_FEE].includes(storedAmount) ? storedAmount : getMembershipFee(fullInfo[COL.ADDRESS]);
+
+        const paymentMethod = fullInfo[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE ? PAYMENT_METHOD.UPI : PAYMENT_METHOD.CASH;
+        const sheetRow = rowIndex + 2;
         const sheets = await accessGoogleSheet();
-        let response;
+        // One request for both ranges, so a member can never be half approved
+        const response = await sheets.spreadsheets.values.batchUpdate({
+            spreadsheetId,
+            resource: {
+                valueInputOption: "USER_ENTERED",
+                data: [
+                    { range: `UserData!L${sheetRow}`, values: [["Yes", amount, userName]] },
+                    { range: `UserData!R${sheetRow}`, values: [[paymentMethod, formatSheetDate(getIstDateParts())]] },
+                ],
+            },
+        });
 
-        for (let j = 0; j < data.length; j++) {
+        const firstName = fullInfo[COL.NAME];
+        const fullName = capitalizeFullName(fullInfo[COL.NAME]);
 
-            if (data[j][4] === fileId) {
-                firstName = data[j][0]
-                fullInfo = data[j]
-
-                response = await sheets.spreadsheets.values.update({
-                    spreadsheetId,
-                    range: `UserData!L${j + 2}`,
-                    valueInputOption: "USER_ENTERED",
-                    resource: { values: [["Yes", amount, userName]] }
-                })
-            }
-        }
-
-        // Here get Full Name
-        let fullName = fullInfo[0].split(" ").map(word => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase()).join(" ");
-
-
-        // Full Name and meta data send to the pdf method.
-
-        const pdfPath = await createPdf(fullName, fullInfo, amount, userName);
+        const pdfBuffer = await createPdf(fullName, fullInfo, amount, userName, paymentMethod);
 
         // Create attachments
         let attachments = [
             {
                 filename: "gym-registration-receipt.pdf",
-                path: pdfPath,
+                content: pdfBuffer,
                 contentType: "application/pdf"
             },
         ]
@@ -1044,10 +1162,7 @@ Here are the next steps and some important details:
     2] Schedule and Timing: Navyug Gym is open from:- Monday to Saturday: 6:00 AM to 10:00 AM and 4:00 PM to 10:00 PM.
     3] Stay Connected: 
             - Join our official WhatsApp group for updates and announcements: https://chat.whatsapp.com/Csig12I7EnyH3l2G4Aaafl.
-            - If you have any questions, please reach out to us via email at navyuggym@gmail.com or contact our team directly:
-                    - Mahesh Wagh: +91 8291616435
-                    - Suresh Tambe: +91 9870216612
-                    - Santosh Mahaprolkar: +91 9969087553
+            - ${CONTACT_LINES}
 
 What to Bring on Your First Day:
 - Gym attire and any personal equipment you might need.
@@ -1061,27 +1176,21 @@ Best regards,
 Navyug Gym Team
         `
 
-        // let attachments = [
-        //     {
-        //         filename: "Receipt.pdf",
-        //         path: path.join(__dirname, "../files/Receipt.pdf"),
-        //         contentType: "application/pdf"
-        //     },
-        // ]
-
-
         if (response.status === 200) {
-            await sendMails(fullInfo[1], subject, text, attachments);
+            try {
+                await sendMails(fullInfo[1], subject, text, attachments);
+            } catch (mailError) {
+                // The approval is already saved in the sheet; tell the admin the receipt did not go out.
+                return res.status(200).json({ success: true, Data: "Member approved, but the receipt email could not be sent. Please send the receipt manually." })
+            }
         }
 
-        success = true;
-        return res.status(200).json({ success, Data: "Successfully Add Member" })
+        return res.status(200).json({ success: true, Data: "Successfully Add Member" })
 
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1100,20 +1209,16 @@ async function deletePendingUserData(req, res) {
         // Obtain an authenticated client
         const drive = google.drive({ version: "v3", auth })
         let response;
-        let responseDrive;
 
         for (let j = 0; j < data.length; j++) {
 
             if (data[j][4] === fileId) {
 
                 try {
-                    responseDrive = drive.files.delete(
-                        {
-                            fileId: fileId,
-                        })
+                    await drive.files.delete({ fileId: fileId });
                     response = await sheets.spreadsheets.values.clear({
                         spreadsheetId,
-                        range: `UserData!A${j + 2}:Q${j + 2}`,
+                        range: `UserData!A${j + 2}:${LAST_COLUMN}${j + 2}`,
                     })
 
 
@@ -1123,14 +1228,12 @@ async function deletePendingUserData(req, res) {
             }
         }
 
-        success = true;
-        return res.status(200).json({ success, Data: response, DriveData: responseDrive })
+        return res.status(200).json({ success: true, Data: response })
 
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1140,7 +1243,12 @@ async function fetchImage(req, res) {
     try {
         // let imageUrl = "https://res.cloudinary.com/dpkaxrntd/image/upload/v1729657532/iqgpcl1hnra06rdi1e93.jpg"
 
-        let fileId = req.params.id;
+        const fileId = req.params.id;
+
+        // Drive file IDs are URL-safe tokens; anything else would change the upstream URL
+        if (!/^[A-Za-z0-9_-]+$/.test(fileId)) {
+            return res.status(400).json({ success: false, Error: "Invalid member ID!" })
+        }
 
         let imageUrl = `https://lh3.googleusercontent.com/d/${fileId}`
 
@@ -1173,8 +1281,7 @@ async function fetchImage(req, res) {
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1205,12 +1312,7 @@ async function fetchHomeData(req, res) {
 
         let actuallyMember = [];
 
-        let currentDate = new Date();
-
-        // Get individual components:
-        const year = currentDate.getFullYear();
-        const month = currentDate.getMonth() + 1; // Months are 0-indexed
-        const day = currentDate.getDate();
+        const { year, month, day } = getIstDateParts();
 
         // Format the date:
         const formattedDate
@@ -1230,6 +1332,9 @@ async function fetchHomeData(req, res) {
 
 
         for (let j = 0; j < data.length; j++) {
+            // The amount is stored at signup, so only approved rows are members
+            if (data[j][11] !== "Yes") continue;
+
             // Member type: Insider or Outsider
             if (data[j][12] === "3000" || data[j][12] === "2000") {
                 insiderMembers++;
@@ -1291,14 +1396,12 @@ async function fetchHomeData(req, res) {
         // Total Members
         totalMembers = actuallyMember.length;
 
-        success = true;
-        return res.status(200).json({ success, Data: { adminFirstName, totalMembers, insiderMembers, outsiderMembers, morningMembers, eveningMembers, membersBelowFifteen, fifteenToTwenty, twentyToThirty, membersAboveThirty } })
+        return res.status(200).json({ success: true, Data: { adminFirstName, totalMembers, insiderMembers, outsiderMembers, morningMembers, eveningMembers, membersBelowFifteen, fifteenToTwenty, twentyToThirty, membersAboveThirty } })
 
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1345,14 +1448,12 @@ async function fetchDataMonthWise(req, res) {
             return dateB - dateA;
         });
 
-        success = true;
-        return res.status(200).json({ success, Data: monthWiseData })
+        return res.status(200).json({ success: true, Data: monthWiseData })
 
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1368,14 +1469,12 @@ async function fetchDaysForSubscriptionEnd(req, res) {
         let previousDate = adminData[0][5];
 
 
-        success = true;
-        return res.status(200).json({ success, Data: previousDate })
+        return res.status(200).json({ success: true, Data: previousDate })
 
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1391,6 +1490,11 @@ function getAlphabetFromNumber(num) {
 
 
 
+// Monthly visit counters live on this AdminData row (cols A–L, one per month).
+const VISIT_COUNTER_SHEET_ROW = 7;
+// fetchAdminData drops the header row, so sheet row N is at index N - 2.
+const VISIT_COUNTER_ADMIN_INDEX = VISIT_COUNTER_SHEET_ROW - 2;
+
 // Count web visit
 async function countWebVisit(req, res) {
     try {
@@ -1399,28 +1503,25 @@ async function countWebVisit(req, res) {
         // Update data for sending email to Main Admin
         const sheets = await accessGoogleSheet();
 
-        const currentDate = new Date();
-        const month = currentDate.getMonth();
+        const month = getIstDateParts().month - 1; // 0-indexed, matches adminData month columns
 
-        let countVisit = Number(adminData[5][month]) + 1;
+        let countVisit = Number(adminData[VISIT_COUNTER_ADMIN_INDEX][month]) + 1;
 
         let letter = await getAlphabetFromNumber(month + 1);
 
         // console.log(countVisit);
         let response = await sheets.spreadsheets.values.update({
             spreadsheetId,
-            range: `AdminData!${letter}${7}`,              //WHen we add the admin at that time we need to change in the data
+            range: `AdminData!${letter}${VISIT_COUNTER_SHEET_ROW}`,              //WHen we add the admin at that time we need to change in the data
             valueInputOption: "USER_ENTERED",
             resource: { values: [[countVisit]] }
         })
 
-        success = true;
-        return res.status(200).json({ success, Data: "Success" })
+        return res.status(200).json({ success: true, Data: "Success" })
 
     } catch (error) {
         console.log(error.message);
-        success = false;
-        return res.status(500).json({ success, Error: "Internal Serval Error Occured!" })
+        return res.status(500).json({ success: false, Error: "Internal Serval Error Occured!" })
     }
 }
 
@@ -1430,6 +1531,12 @@ async function countWebVisit(req, res) {
 
 module.exports = {
     createUser,
+    fetchPaymentDetails,
+    checkRenewal,
+    requestRenewal,
+    fetchRenewal,
+    renewMembership,
+    cancelRenewalRequest,
     loginAdmin,
     searchUser,
     fetchFeesPendingData,
@@ -1439,6 +1546,7 @@ module.exports = {
     fetchImage,
     fetchHomeData,
     feesSubscriptionEndData,
+    runDailyMaintenance,
     fetchDataMonthWise,
     fetchDaysForSubscriptionEnd,
     countWebVisit

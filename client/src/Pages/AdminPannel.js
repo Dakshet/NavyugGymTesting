@@ -2,6 +2,7 @@ import React, { useContext, useEffect } from 'react'
 import "./AdminPannel.css"
 import GymContext from '../context/Gym/GymContext'
 import AdminPannelInner from '../Components/AdminPannelInner'
+import RenewalRequestInner from '../Components/RenewalRequestInner'
 import { useNavigate } from 'react-router-dom'
 
 
@@ -70,8 +71,11 @@ const AdminPannel = () => {
             <hr />
             {pendingData === 1 ? (<p className='emptyParaMsg'>You're up to date! No new requests.</p>) :
                 <div className="adminPanelBox">
-                    {pendingData.map((data, index) => {
-                        return <AdminPannelInner key={index} data={data} pendingData={pendingData} setPendingData={setPendingData} />
+                    {pendingData.map((data) => {
+                        // An approved member in this list is waiting for a renewal
+                        return data[11] === "Yes"
+                            ? <RenewalRequestInner key={data[4]} data={data} />
+                            : <AdminPannelInner key={data[4]} data={data} pendingData={pendingData} setPendingData={setPendingData} />
                     })}
                 </div>}
         </div>

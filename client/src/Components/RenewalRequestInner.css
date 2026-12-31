@@ -1,0 +1,10 @@
+.adminPannelInnerBox .renewalTag {
+    display: inline-block;
+    margin: 0 0 8px;
+    padding: 4px 12px;
+    border-radius: 20px;
+    background-color: black;
+    color: white;
+    font-size: 14px;
+    font-weight: 700;
+}
