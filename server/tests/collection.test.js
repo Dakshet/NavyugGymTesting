@@ -325,7 +325,7 @@ describe("the daily job and the Payments tab", () => {
         [],
     ];
 
-    test("fills an empty tab once: payment date first, start date when there is none", async () => {
+    test("fills an empty tab once: start date and Cash for payments saved before those were stored", async () => {
         resetFakes({ userRows: MEMBERS });
 
         const first = await cron();
@@ -334,7 +334,7 @@ describe("the daily job and the Payments tab", () => {
         expect(first.body.Data.payments).toEqual({ added: 2, failed: 0 });
         expect(second.body.Data.payments).toEqual({ added: 0, failed: 0 });
         expect(savedPayments()).toEqual([
-            ["03-12-2025", "rahul sharma", "New", 2000, "", "Old Admin", "a", "Paid", "", ""],
+            ["03-12-2025", "rahul sharma", "New", 2000, "Cash", "Old Admin", "a", "Paid", "", ""],
             ["09-11-2026", "rahul sharma", "New", 3000, "UPI", "", "b", "Paid", "", ""],
         ]);
     });

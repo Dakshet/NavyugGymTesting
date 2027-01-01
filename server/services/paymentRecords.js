@@ -1,6 +1,6 @@
 // The "Payments" sheet tab: one row for every fee received. A renewal overwrites the member's row in
 // UserData and the daily cleanup clears it, so this tab is the only lasting record of past payments.
-const { COL } = require("./userColumns");
+const { COL, PAYMENT_METHOD } = require("./userColumns");
 const { parseSheetDate, toSheetDate } = require("./sheetDates");
 
 const PAYMENTS_SHEET = "Payments";
@@ -52,7 +52,8 @@ function findMissingPayments(memberRows, payments) {
                 name: row[COL.NAME],
                 type: hasPaidBefore ? PAYMENT_TYPE.RENEWAL : PAYMENT_TYPE.NEW,
                 amount: row[COL.AMOUNT],
-                method: row[COL.PAYMENT_METHOD],
+                // The gym took only cash before the method was stored
+                method: row[COL.PAYMENT_METHOD] || PAYMENT_METHOD.CASH,
                 approvedBy: row[COL.ACCEPTED_BY],
                 memberId: row[COL.FILE_ID],
             })];
