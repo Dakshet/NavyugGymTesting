@@ -64,9 +64,9 @@ const RenewalPanel = ({ memberId, onClose }) => {
 
     const handleRenew = () => save(
         () => renewMember(memberId, method, renewal.endDate),
-        ({ member, newEnd, isReceiptSent }) => {
+        ({ member, newEnd, isReceiptSent, isPaymentSaved }) => {
             finishedRef.current = { member };
-            setDoneMessage(`Membership renewed till ${newEnd}. ${isReceiptSent ? "Receipt sent by email." : "The receipt email could not be sent. Please send the receipt manually."}`);
+            setDoneMessage(`Membership renewed till ${newEnd}. ${isReceiptSent ? "Receipt sent by email." : "The receipt email could not be sent. Please send the receipt manually."}${isPaymentSaved === false ? " The payment is not in the collection report yet. The daily job will add it." : ""}`);
         }
     );
 

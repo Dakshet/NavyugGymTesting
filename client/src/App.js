@@ -22,6 +22,7 @@ import Footer from './Components/Footer';
 import MonthTimer from './Components/MonthTimer';
 import ScrollToTop from './Components/ScrollToTop';
 import MembersData from './Pages/MembersData';
+import CollectionReport from './Pages/CollectionReport';
 import { AdminDashboardPage } from './admin-dashboard';
 // import TestingPage from './Pages/TestingPage';
 
@@ -50,6 +51,7 @@ function App() {
             <Route path='/admin/membership/panel' element={<DeadlinePannel />} />
             <Route path='/admin/search/result' element={<SearchResult />} />
             <Route path='/admin/membership/end' element={<SubscriptionEnd />} />
+            <Route path='/admin/collection' element={<CollectionReport />} />
 
             {/* <Route path='/' element={<TestingPage />} /> */}
           </Routes>
@@ -87,7 +89,7 @@ function WithChrome({ children }) {
 // Helper component to conditionally display MonthTimer
 function ConditionalMonthTimer() {
   const location = useLocation();
-  const hideOnRoutes = ['/admin/home', '/admin/add/panel', '/admin/membership/data', '/admin/membership/panel', '/admin/search/result', '/admin/membership/end']; // Routes where MonthTimer should be display
+  const hideOnRoutes = ['/admin/home', '/admin/add/panel', '/admin/membership/data', '/admin/membership/panel', '/admin/search/result', '/admin/membership/end', '/admin/collection']; // Routes where MonthTimer should be display
 
   return hideOnRoutes.includes(location.pathname) && <MonthTimer />;
 }

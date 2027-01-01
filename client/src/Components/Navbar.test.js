@@ -1,5 +1,5 @@
 import React from 'react';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import Navbar from './Navbar';
@@ -7,9 +7,10 @@ import Footer from './Footer';
 import GymContext from '../context/Gym/GymContext';
 
 const fetchSearchUser = jest.fn();
+const fetchAdminAccess = jest.fn();
 
 const renderNavbar = (path = '/') => render(
-    <GymContext.Provider value={{ fetchSearchUser }}>
+    <GymContext.Provider value={{ fetchSearchUser, fetchAdminAccess }}>
         <MemoryRouter initialEntries={[path]}>
             <Navbar />
             <Routes>
@@ -21,7 +22,10 @@ const renderNavbar = (path = '/') => render(
     </GymContext.Provider>
 );
 
-beforeEach(() => fetchSearchUser.mockReset());
+beforeEach(() => {
+    fetchSearchUser.mockReset();
+    fetchAdminAccess.mockReset().mockResolvedValue({ data: { canViewCollection: false } });
+});
 afterEach(() => localStorage.clear());
 
 describe('Navbar', () => {
@@ -52,6 +56,33 @@ describe('Navbar', () => {
 
         expect(localStorage.getItem('gymdata')).toBeNull();
         expect(screen.getByText('Login page')).toBeInTheDocument();
+    });
+
+    test('offers the Collection Report only to the admins who may see it', async () => {
+        localStorage.setItem('gymdata', 'token-123');
+        fetchAdminAccess.mockResolvedValue({ data: { canViewCollection: true } });
+
+        renderNavbar('/admin/home');
+
+        expect(await screen.findByRole('link', { name: 'Collection Report' })).toHaveAttribute('href', '/admin/collection');
+        userEvent.click(screen.getByRole('button', { name: 'Logout' }));
+        expect(screen.queryByRole('link', { name: 'Collection Report' })).not.toBeInTheDocument();
+    });
+
+    test.each([['another admin', { data: { canViewCollection: false } }], ['a failed check', { error: 'Network error' }]])('hides the Collection Report for %s', async (_, answer) => {
+        localStorage.setItem('gymdata', 'token-123');
+        fetchAdminAccess.mockResolvedValue(answer);
+
+        renderNavbar('/admin/home');
+
+        await waitFor(() => expect(fetchAdminAccess).toHaveBeenCalledTimes(1));
+        expect(screen.queryByRole('link', { name: 'Collection Report' })).not.toBeInTheDocument();
+    });
+
+    test('asks nothing while logged out', () => {
+        renderNavbar('/');
+
+        expect(fetchAdminAccess).not.toHaveBeenCalled();
     });
 
     test('searching runs the query and opens the results page', () => {

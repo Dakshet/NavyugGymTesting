@@ -321,6 +321,21 @@ describe('renewals', () => {
         expect(options.body && JSON.parse(options.body)).toEqual(body);
     });
 
+    test.each([
+        ['fetchAdminAccess', [], 'GET', 'access'],
+        ['fetchCollectionReport', ['2026-07-20', '2026-12-20'], 'GET', 'collection?from=2026-07-20&to=2026-12-20'],
+        ['cancelApproval', ['m1'], 'PUT', 'collection/cancel/m1'],
+    ])('%s calls its own endpoint with the token', async (action, args, method, path) => {
+        global.fetch.mockReturnValue(reply({ success: true, Data: 'answer' }));
+        renderState();
+
+        let result;
+        await act(async () => { result = await ctx[action](...args); });
+
+        expect(result).toEqual({ data: 'answer' });
+        expect(global.fetch).toHaveBeenCalledWith(`${HOST}/user/admin/${path}`, expect.objectContaining({ method, headers: expect.objectContaining({ auth_token: 'token-123' }) }));
+    });
+
     test('returns the server message for a refused renewal', async () => {
         global.fetch.mockReturnValue(reply({ success: false, Error: 'This member is already renewed till 30-12-2027.' }, { ok: false, status: 409 }));
         renderState();

@@ -1,0 +1,76 @@
+.collectionPayments {
+    margin-top: 28px;
+}
+
+.collectionPayments summary {
+    min-height: 48px;
+    padding: 12px 0;
+    border-top: 2px solid black;
+    font-size: 18px;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.collectionFilters {
+    display: grid;
+    grid-template-columns: 1fr 1fr 1.35fr;
+    gap: 8px;
+}
+
+.collectionReport .collectionFilters button {
+    padding: 10px 4px;
+}
+
+.collectionReport .collectionFilters button[aria-pressed="true"] {
+    background-color: black;
+    color: white;
+}
+
+.collectionFilterTotal {
+    margin-top: 12px;
+    font-weight: 700;
+}
+
+.collectionPayments ul {
+    list-style: none;
+}
+
+.collectionPayments li {
+    padding: 14px 0;
+    border-bottom: 1px solid #d0d0d0;
+}
+
+.collectionPaymentName {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-weight: 700;
+}
+
+.collectionPaymentName span:first-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+    text-transform: capitalize;
+}
+
+.collectionPayments li > button {
+    margin-top: 10px;
+}
+
+.collectionConfirm {
+    margin-top: 10px;
+    padding: 14px;
+    border: 2px solid black;
+    border-radius: 12px;
+}
+
+.collectionConfirm button {
+    width: 100%;
+    margin-top: 10px;
+}
+
+.collectionReport .collectionConfirm .collectionConfirmYes {
+    border-color: #d40000;
+    background-color: #d40000;
+    color: white;
+}

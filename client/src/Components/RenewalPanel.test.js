@@ -102,6 +102,15 @@ test('tells the admin when the receipt was not sent', async () => {
     expect(await screen.findByRole('status')).toHaveTextContent('The receipt email could not be sent.');
 });
 
+test('tells the admin when the payment is missing from the collection report', async () => {
+    context.renewMember.mockResolvedValue({ data: { member: MEMBER, newEnd: '30-12-2027', isReceiptSent: true, isPaymentSaved: false } });
+    renderPanel();
+    await click('Pay offline (cash)');
+    await click('Cash received, renew');
+
+    expect(await screen.findByRole('status')).toHaveTextContent('The payment is not in the collection report yet.');
+});
+
 test('a refused renewal shows the reason and leaves the lists alone', async () => {
     context.renewMember.mockResolvedValue({ error: 'This member is already renewed till 30-12-2027.' });
     const { unmount } = renderPanel();

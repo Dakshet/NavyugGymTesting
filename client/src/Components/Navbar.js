@@ -1,13 +1,14 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useContext, useEffect, useState } from 'react'
 import "./Navbar.css"
 import logo from '../Images/logo1.jpg'
 import gymLogo from '../Images/gymlogo1.png'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
 import SearchBar from './SearchBar'
+import GymContext from '../context/Gym/GymContext'
 
 const Navbar = () => {
 
-    // const { homeAdminData } = useContext(GymContext);
+    const { fetchAdminAccess } = useContext(GymContext);
 
     const navigate = useNavigate();
 
@@ -18,6 +19,8 @@ const Navbar = () => {
     const [showSideBar, setShowSideBar] = useState(false);
 
     const [showButtons, setShowButtons] = useState(false);
+
+    const [canViewCollection, setCanViewCollection] = useState(false);
 
     const handleLogout = useCallback(() => {
         localStorage.removeItem("gymdata")
@@ -38,6 +41,19 @@ const Navbar = () => {
             setShowButtons(true);
         }
     }, [navigate])
+
+
+    // Asked again at every login, because another admin may use the same phone
+    useEffect(() => {
+        setCanViewCollection(false);
+        if (!showButtons) return;
+
+        let isCurrent = true;
+        fetchAdminAccess().then(({ data }) => {
+            if (isCurrent) setCanViewCollection(Boolean(data?.canViewCollection));
+        });
+        return () => { isCurrent = false; }
+    }, [showButtons, fetchAdminAccess])
 
     return (
         <div className='navbar'>
@@ -74,6 +90,9 @@ const Navbar = () => {
                     <Link to="/admin/membership/end" className={`${showButtons ? "" : "hideBtn"}`}>
                         <button>Subscription End</button>
                     </Link>
+                    {showButtons && canViewCollection && <Link to="/admin/collection">
+                        <button>Collection Report</button>
+                    </Link>}
                     {showButtons ? <button onClick={handleLogout}>Logout</button> :
                         <Link to="/admin" className={`${location.pathname === "/admin" ? "hideBtn" : ""}`}>
                             {/* // <Link to="/admin" className={`${location.pathname === "/admin" ? "hideBtn" : "hideBtn"}`}> */}
