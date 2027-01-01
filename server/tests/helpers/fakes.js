@@ -1,7 +1,7 @@
 // In-memory stand-ins for Google Sheets, Google Drive and nodemailer.
 // Sheet store layout mirrors the real sheet: index 0 is the header row, so sheet row N is store[N - 1].
 
-const store = { UserData: [], AdminData: [] };
+const store = { UserData: [], AdminData: [], Payments: [] };
 
 const sheetsApi = {
     spreadsheets: {
@@ -77,7 +77,7 @@ function installDefaultBehaviour() {
 }
 
 // Call from beforeEach: clears recorded calls, seeds sheets and restores happy-path behaviour.
-function resetFakes({ userRows = [], adminRows = [] } = {}) {
+function resetFakes({ userRows = [], adminRows = [], paymentRows = [] } = {}) {
     sheetsApi.spreadsheets.values.get.mockReset();
     sheetsApi.spreadsheets.values.update.mockReset();
     sheetsApi.spreadsheets.values.batchUpdate.mockReset();
@@ -89,6 +89,7 @@ function resetFakes({ userRows = [], adminRows = [] } = {}) {
 
     store.UserData = [["header"], ...userRows.map((row) => [...row])];
     store.AdminData = [["header"], ...adminRows.map((row) => [...row])];
+    store.Payments = [["header"], ...paymentRows.map((row) => [...row])];
     installDefaultBehaviour();
 }
 
