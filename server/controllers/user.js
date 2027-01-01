@@ -11,6 +11,7 @@ const TOKEN_EXPIRATION = "45m";     // Token will expire in 1 hour (use other fo
 const bcrypt = require("bcryptjs")
 const { getMembershipFee, CAMPUS_FEE, NEARBY_FEE } = require("../services/addressPricing");
 const { assertPaymentConfigured, createPaymentToken, verifyPaymentToken, buildPaymentDetails } = require("../services/payment");
+const { PAYMENT_TYPE, buildPaymentRow, findMissingPayments, fetchPayments, appendPayments } = require("../services/paymentRecords");
 const { getRenewal } = require("../services/renewal");
 const { getIstDateParts, formatSheetDate, parseSheetDate, todayIst, addDays } = require("../services/sheetDates");
 const { COL, LAST_COLUMN, PAYMENT_MODE, PAYMENT_METHOD } = require("../services/userColumns");
@@ -349,6 +350,18 @@ function isSameAddress(first, second) {
     return simplify(first) === simplify(second);
 }
 
+// The approval is already in the sheet when this runs, so a failure is reported instead of thrown.
+// The daily job adds any payment that is missing (syncPayments).
+async function savePayment(sheets, payment) {
+    try {
+        await appendPayments(sheets, spreadsheetId, [buildPaymentRow(payment)]);
+        return true;
+    } catch (error) {
+        console.error("Payment record could not be saved:", error.message);
+        return false;
+    }
+}
+
 // What the renewal popup shows a returning member, or null when the row cannot be renewed.
 // Callers must check that the mobile number matches: the token lets its holder ask for the renewal.
 function buildMemberRenewal(row) {
@@ -635,6 +648,16 @@ async function renewMembership(req, res) {
         const paymentDate = formatSheetDate(getIstDateParts());
         const sheetRow = rowIndex + 2;
         const sheets = await accessGoogleSheet();
+
+        // The renewal overwrites the previous payment, so it must be in the Payments tab first
+        try {
+            const payments = await fetchPayments(sheets, spreadsheetId);
+            await appendPayments(sheets, spreadsheetId, findMissingPayments([row], payments));
+        } catch (error) {
+            console.error("Previous payment could not be saved:", error.message);
+            return res.status(500).json({ success: false, Error: "The payment records could not be saved, so nothing was changed. Please try again." })
+        }
+
         // One request for both ranges, so a member can never be half renewed.
         // M..T: O and P go back to "No" so next year's reminders are sent, and T is emptied.
         await sheets.spreadsheets.values.batchUpdate({
@@ -653,6 +676,11 @@ async function renewMembership(req, res) {
             String(amount), userName, "No", "No", paymentMode, paymentMethod, paymentDate,
         ];
 
+        const isPaymentSaved = await savePayment(sheets, {
+            date: paymentDate, name: row[COL.NAME], type: PAYMENT_TYPE.RENEWAL, amount,
+            method: paymentMethod, approvedBy: userName, memberId: row[COL.FILE_ID],
+        });
+
         let isReceiptSent = true;
         try {
             const fullName = capitalizeFullName(row[COL.NAME]);
@@ -665,7 +693,7 @@ async function renewMembership(req, res) {
             isReceiptSent = false;
         }
 
-        return res.status(200).json({ success: true, Data: { member: renewedRow, newEnd, isReceiptSent } })
+        return res.status(200).json({ success: true, Data: { member: renewedRow, newEnd, isReceiptSent, isPaymentSaved } })
 
     } catch (error) {
         console.error(error.message);
@@ -1037,7 +1065,8 @@ function getPurgeReason(row, currentDate) {
 }
 
 // Clears rows (and deletes photos) for unpaid applications and long-expired members.
-async function purgeOldRows() {
+// keepPaid leaves every approved member alone, for a day when their payments could not be recorded.
+async function purgeOldRows({ keepPaid }) {
     const data = await fetchData();
     const sheets = await accessGoogleSheet();
     const auth = await getAuth();
@@ -1047,6 +1076,7 @@ async function purgeOldRows() {
 
     for (let item = 0; item < data.length; item++) {
         if (!getPurgeReason(data[item], currentDate)) continue;
+        if (keepPaid && data[item][COL.PAID] === "Yes") continue;
 
         const fileId = data[item][COL.FILE_ID];
         const range = `UserData!A${item + 2}:${LAST_COLUMN}${item + 2}`;
@@ -1077,15 +1107,33 @@ async function purgeOldRows() {
 }
 
 
+// Adds every approved payment that is missing from the Payments tab. It fills the tab the first time it
+// runs, and later repairs a payment that could not be saved at approval. Running it again adds nothing.
+async function syncPayments() {
+    try {
+        const sheets = await accessGoogleSheet();
+        const members = await fetchData();
+        const missing = findMissingPayments(members, await fetchPayments(sheets, spreadsheetId));
+        await appendPayments(sheets, spreadsheetId, missing);
+        return { added: missing.length, failed: 0 };
+    } catch (error) {
+        console.error("Payments could not be synced:", error.message);
+        return { added: 0, failed: 1 };
+    }
+}
+
+
 // Scheduled entry point (Vercel cron, see vercel.json). Replaces the mail/delete side effects
 // that used to run whenever an admin opened the expiry pages.
 async function runDailyMaintenance(req, res) {
     try {
         const reminders = await sendExpiryReminders();
-        const purge = await purgeOldRows();
-        const hasFailures = reminders.failed > 0 || purge.failed > 0;
+        // Before the cleanup, which deletes the only other copy of a past payment
+        const payments = await syncPayments();
+        const purge = await purgeOldRows({ keepPaid: payments.failed > 0 });
+        const hasFailures = reminders.failed > 0 || payments.failed > 0 || purge.failed > 0;
 
-        return res.status(hasFailures ? 500 : 200).json({ success: !hasFailures, Data: { reminders, purge } })
+        return res.status(hasFailures ? 500 : 200).json({ success: !hasFailures, Data: { reminders, payments, purge } })
 
     } catch (error) {
         console.error(error.message);
@@ -1121,6 +1169,7 @@ async function acceptFeesPayment(req, res) {
         const amount = [CAMPUS_FEE, NEARBY_FEE].includes(storedAmount) ? storedAmount : getMembershipFee(fullInfo[COL.ADDRESS]);
 
         const paymentMethod = fullInfo[COL.PAYMENT_MODE] === PAYMENT_MODE.ONLINE ? PAYMENT_METHOD.UPI : PAYMENT_METHOD.CASH;
+        const paymentDate = formatSheetDate(getIstDateParts());
         const sheetRow = rowIndex + 2;
         const sheets = await accessGoogleSheet();
         // One request for both ranges, so a member can never be half approved
@@ -1130,9 +1179,14 @@ async function acceptFeesPayment(req, res) {
                 valueInputOption: "USER_ENTERED",
                 data: [
                     { range: `UserData!L${sheetRow}`, values: [["Yes", amount, userName]] },
-                    { range: `UserData!R${sheetRow}`, values: [[paymentMethod, formatSheetDate(getIstDateParts())]] },
+                    { range: `UserData!R${sheetRow}`, values: [[paymentMethod, paymentDate]] },
                 ],
             },
+        });
+
+        const isPaymentSaved = await savePayment(sheets, {
+            date: paymentDate, name: fullInfo[COL.NAME], type: PAYMENT_TYPE.NEW, amount,
+            method: paymentMethod, approvedBy: userName, memberId: fileId,
         });
 
         const firstName = fullInfo[COL.NAME];
@@ -1176,15 +1230,22 @@ Best regards,
 Navyug Gym Team
         `
 
+        const problems = [];
+        if (!isPaymentSaved) {
+            problems.push("the payment is not in the collection report yet. The daily job will add it");
+        }
         if (response.status === 200) {
             try {
                 await sendMails(fullInfo[1], subject, text, attachments);
             } catch (mailError) {
                 // The approval is already saved in the sheet; tell the admin the receipt did not go out.
-                return res.status(200).json({ success: true, Data: "Member approved, but the receipt email could not be sent. Please send the receipt manually." })
+                problems.push("the receipt email could not be sent. Please send the receipt manually");
             }
         }
 
+        if (problems.length > 0) {
+            return res.status(200).json({ success: true, Data: `Member approved, but ${problems.join(". Also, ")}.` })
+        }
         return res.status(200).json({ success: true, Data: "Successfully Add Member" })
 
 
@@ -1530,6 +1591,9 @@ async function countWebVisit(req, res) {
 
 
 module.exports = {
+    accessGoogleSheet,
+    fetchData,
+    fetchAdminData,
     createUser,
     fetchPaymentDetails,
     checkRenewal,

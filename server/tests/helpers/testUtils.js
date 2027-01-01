@@ -17,10 +17,11 @@ function authToken(options = { expiresIn: "10m" }, mobile = ADMIN_MOBILE) {
     return jwt.sign({ user: { id: mobile } }, process.env.JWT_SECURE, options);
 }
 
-// AdminData rows (header excluded): name in A, mobile in C, bcrypt hash in H.
-function adminRow({ name = "Test Admin", mobile = ADMIN_MOBILE, password = ADMIN_PASSWORD } = {}) {
+// AdminData rows (header excluded): name in A, email in B, mobile in C, bcrypt hash in H.
+function adminRow({ name = "Test Admin", email = "", mobile = ADMIN_MOBILE, password = ADMIN_PASSWORD } = {}) {
     const row = [];
     row[0] = name;
+    row[1] = email;
     row[2] = mobile;
     row[7] = bcrypt.hashSync(password, 4);
     return row;

@@ -316,10 +316,10 @@ const GymState = (props) => {
     }
 
 
-    // Shared by the renewal calls below. Never throws: returns { data } or { error, isExpired }.
-    const requestRenewalApi = useCallback(async (method, id, body) => {
+    // Shared by the calls below. Never throws: returns { data } or { error, isExpired }.
+    const requestAdminApi = useCallback(async (method, path, body) => {
         try {
-            const response = await fetch(`${host}/user/admin/renewal/${id}`, {
+            const response = await fetch(`${host}/user/admin/${path}`, {
                 method,
                 headers: {
                     "Content-Type": "application/json",
@@ -340,17 +340,24 @@ const GymState = (props) => {
             return { error: json.Error };
 
         } catch (error) {
-            console.error("Error in the renewal request:", error);
+            console.error("Error in the admin request:", error);
             return { error: "Network error, please try again." };
         }
     }, [host]);
 
-    const fetchRenewal = useCallback((id) => requestRenewalApi("GET", id), [requestRenewalApi]);
+    const fetchRenewal = useCallback((id) => requestAdminApi("GET", `renewal/${id}`), [requestAdminApi]);
 
     // endDate is the date on the admin's screen; the server refuses if the member was renewed meanwhile
-    const renewMember = useCallback((id, paymentMethod, endDate) => requestRenewalApi("PUT", id, { paymentMethod, endDate }), [requestRenewalApi]);
+    const renewMember = useCallback((id, paymentMethod, endDate) => requestAdminApi("PUT", `renewal/${id}`, { paymentMethod, endDate }), [requestAdminApi]);
 
-    const cancelRenewalRequest = useCallback((id) => requestRenewalApi("DELETE", id), [requestRenewalApi]);
+    const cancelRenewalRequest = useCallback((id) => requestAdminApi("DELETE", `renewal/${id}`), [requestAdminApi]);
+
+    // Which restricted pages this admin may open. Only decides what the menu shows; the server checks again.
+    const fetchAdminAccess = useCallback(() => requestAdminApi("GET", "access"), [requestAdminApi]);
+
+    const fetchCollectionReport = useCallback((from, to) => requestAdminApi("GET", `collection?from=${from}&to=${to}`), [requestAdminApi]);
+
+    const cancelApproval = useCallback((id) => requestAdminApi("PUT", `collection/cancel/${id}`), [requestAdminApi]);
 
     // Brings the lists on screen in line with a finished renewal, or with a removed request (no member row)
     const applyRenewal = useCallback((id, member) => {
@@ -593,7 +600,7 @@ const GymState = (props) => {
 
 
     return (
-        <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, membershipData, setMembershipData, fetchMembershipStatusUserData, homeAdminData, setHomeAdminData, fetchHomeAdminData, searchUser, setSearchUser, fetchSearchUser, aceeptMemberRequest, deleteMemberRequest, fetchRenewal, renewMember, cancelRenewalRequest, applyRenewal, subscriptionEnd, setSubscriptionEnd, fetchSubscriptionEndUserData, imageBase64, fetchUserImage, monthwiseData, setMonthwiseData, fetchDataMonthWise, fetchDays, fetchDaysForSubscriptionEnd, countWebVisit }}>
+        <GymContext.Provider value={{ pendingData, setPendingData, fetchFeesPendingData, membershipData, setMembershipData, fetchMembershipStatusUserData, homeAdminData, setHomeAdminData, fetchHomeAdminData, searchUser, setSearchUser, fetchSearchUser, aceeptMemberRequest, deleteMemberRequest, fetchRenewal, renewMember, cancelRenewalRequest, applyRenewal, fetchAdminAccess, fetchCollectionReport, cancelApproval, subscriptionEnd, setSubscriptionEnd, fetchSubscriptionEndUserData, imageBase64, fetchUserImage, monthwiseData, setMonthwiseData, fetchDataMonthWise, fetchDays, fetchDaysForSubscriptionEnd, countWebVisit }}>
             {props.children}
         </GymContext.Provider>
     )
